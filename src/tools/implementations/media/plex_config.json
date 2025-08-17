@@ -1,0 +1,51 @@
+{
+  "room_devices": {
+    "living_room": {
+      "plex_client": "Living Room Shield",
+      "tv_entity": "media_player.living_room_tv",
+      "hdmi_input": "HDMI 1",
+      "aliases": ["living room", "main tv", "downstairs"]
+    },
+    "bedroom": {
+      "plex_client": "Bedroom Roku",
+      "tv_entity": "media_player.bedroom_tv",
+      "hdmi_input": "HDMI 2",
+      "aliases": ["bedroom", "master bedroom", "upstairs"]
+    },
+    "office": {
+      "plex_client": "Office PC",
+      "tv_entity": "media_player.office_monitor",
+      "hdmi_input": "HDMI 1",
+      "aliases": ["office", "study", "computer room"]
+    }
+  },
+  "default_room": "living_room",
+  "media_types": {
+    "movie": ["movie", "film", "cinema"],
+    "show": ["show", "series", "tv", "television", "episode"],
+    "music": ["music", "song", "album", "artist", "track", "playlist"]
+  },
+  "search_preferences": {
+    "max_results": 10,
+    "fuzzy_match_threshold": 0.6,
+    "prefer_unwatched": true,
+    "sort_by_relevance": true
+  },
+  "playback_settings": {
+    "auto_switch_input": true,
+    "check_tv_status": true,
+    "default_volume": 50,
+    "resume_threshold_minutes": 5
+  },
+  "home_assistant": {
+    "enabled": true,
+    "room_detection": {
+      "use_presence_sensors": true,
+      "fallback_room": "living_room"
+    },
+    "tv_control": {
+      "power_on_delay": 3,
+      "input_switch_delay": 2
+    }
+  }
+}

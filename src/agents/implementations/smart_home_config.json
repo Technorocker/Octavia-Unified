@@ -1,0 +1,141 @@
+{
+  "rooms": {
+    "living_room": {
+      "name": "Living Room",
+      "aliases": ["living room", "main room", "downstairs", "family room", "lounge"],
+      "plex_client": "Living Room Shield",
+      "tv_entity": "media_player.living_room_tv",
+      "hdmi_input": "HDMI 4",
+      "lights": ["light.living_room_main", "light.living_room_accent", "light.living_room_table_lamp"],
+      "switches": ["switch.living_room_fan", "switch.living_room_fireplace"],
+      "volume_entity": "media_player.living_room_soundbar",
+      "presence_sensor": "binary_sensor.living_room_motion"
+    },
+    "bedroom": {
+      "name": "Master Bedroom",
+      "aliases": ["bedroom", "master bedroom", "upstairs", "main bedroom"],
+      "plex_client": "Bedroom Roku",
+      "tv_entity": "media_player.bedroom_tv",
+      "hdmi_input": "HDMI 2",
+      "lights": ["light.bedroom_main", "light.bedroom_bedside_left", "light.bedroom_bedside_right"],
+      "switches": ["switch.bedroom_fan"],
+      "climate_entity": "climate.bedroom_ac",
+      "presence_sensor": "binary_sensor.bedroom_motion"
+    },
+    "office": {
+      "name": "Office",
+      "aliases": ["office", "study", "work room", "computer room", "den"],
+      "plex_client": "Office PC",
+      "tv_entity": "media_player.office_monitor",
+      "hdmi_input": "HDMI 1",
+      "lights": ["light.office_desk", "light.office_overhead", "light.office_reading"],
+      "switches": ["switch.office_printer"],
+      "presence_sensor": "binary_sensor.office_motion"
+    },
+    "kitchen": {
+      "name": "Kitchen",
+      "aliases": ["kitchen", "cooking area", "breakfast nook"],
+      "lights": ["light.kitchen_main", "light.kitchen_under_cabinet", "light.kitchen_island"],
+      "switches": ["switch.kitchen_fan", "switch.coffee_maker", "switch.kitchen_outlet_1"],
+      "presence_sensor": "binary_sensor.kitchen_motion"
+    },
+    "guest_room": {
+      "name": "Guest Room",
+      "aliases": ["guest room", "spare room", "guest bedroom"],
+      "plex_client": "Guest Room Chromecast",
+      "tv_entity": "media_player.guest_room_tv",
+      "lights": ["light.guest_room_main"],
+      "climate_entity": "climate.guest_room_ac"
+    },
+    "basement": {
+      "name": "Basement",
+      "aliases": ["basement", "downstairs", "rec room", "game room"],
+      "plex_client": "Basement Xbox",
+      "tv_entity": "media_player.basement_tv",
+      "hdmi_input": "HDMI 3",
+      "lights": ["light.basement_main", "light.basement_bar", "light.basement_workout"],
+      "switches": ["switch.basement_dehumidifier"]
+    },
+    "garage": {
+      "name": "Garage",
+      "aliases": ["garage", "car port"],
+      "lights": ["light.garage_main", "light.garage_workbench"],
+      "switches": ["switch.garage_door_opener", "switch.garage_outlet"],
+      "presence_sensor": "binary_sensor.garage_motion"
+    }
+  },
+  "global_settings": {
+    "default_room": "living_room",
+    "auto_tv_control": true,
+    "presence_detection": true,
+    "power_monitoring": true,
+    "security_integration": true,
+    "frigate_enabled": false,
+    "voice_feedback": true,
+    "confirm_actions": false
+  },
+  "entertainment": {
+    "auto_pause_on_room_switch": true,
+    "resume_threshold_minutes": 5,
+    "default_volume": 50,
+    "night_mode_volume": 30,
+    "night_mode_start": "22:00",
+    "night_mode_end": "07:00",
+    "max_concurrent_streams": 3,
+    "prefer_4k": true,
+    "auto_subtitle": false
+  },
+  "automation": {
+    "movie_mode": {
+      "enabled": true,
+      "dim_lights": true,
+      "dim_level": 20,
+      "turn_off_other_tvs": true,
+      "pause_other_rooms": true,
+      "lower_volume_other_rooms": true
+    },
+    "bedtime_routine": {
+      "enabled": true,
+      "time": "23:00",
+      "pause_all_media": true,
+      "turn_off_lights": ["living_room", "kitchen", "office"],
+      "keep_on_lights": ["bedroom"],
+      "set_bedroom_temp": 68,
+      "arm_security": false
+    },
+    "morning_routine": {
+      "enabled": true,
+      "time": "07:00",
+      "turn_on_lights": ["kitchen", "living_room"],
+      "start_coffee": true,
+      "check_weather": true
+    },
+    "away_mode": {
+      "enabled": true,
+      "turn_off_all_lights": true,
+      "pause_all_media": true,
+      "set_temp_away": 75,
+      "enable_security": true
+    }
+  },
+  "power_management": {
+    "enabled": true,
+    "monitor_devices": ["media_player.living_room_tv", "media_player.bedroom_tv", "climate.bedroom_ac", "climate.guest_room_ac"],
+    "auto_standby_minutes": 30,
+    "energy_saving_mode": false
+  },
+  "security": {
+    "enabled": false,
+    "frigate_url": "",
+    "camera_entities": [],
+    "motion_sensors": [
+      "binary_sensor.living_room_motion",
+      "binary_sensor.bedroom_motion",
+      "binary_sensor.office_motion",
+      "binary_sensor.kitchen_motion",
+      "binary_sensor.garage_motion"
+    ],
+    "door_sensors": ["binary_sensor.front_door", "binary_sensor.back_door", "binary_sensor.garage_door"],
+    "alarm_entity": "alarm_control_panel.home_security"
+  }
+}

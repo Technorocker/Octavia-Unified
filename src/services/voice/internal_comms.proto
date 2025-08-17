@@ -1,0 +1,206 @@
+// OCTAVIA Internal Communications Protocol
+// gRPC definitions for ultra-fast internal component communication
+
+syntax = "proto3";
+
+package octavia.voice.internal;
+
+// Audio data structure
+message AudioData {
+  bytes data = 1;
+  int32 sample_rate = 2;
+  int32 channels = 3;
+  int64 timestamp = 4;
+  map<string, string> metadata = 5;
+}
+
+// Wake word detection
+message WakeWordRequest {
+  AudioData audio = 1;
+  repeated string wake_words = 2;
+  float confidence_threshold = 3;
+}
+
+message WakeWordResponse {
+  bool detected = 1;
+  string wake_word = 2;
+  float confidence = 3;
+  int64 timestamp = 4;
+}
+
+// Speech-to-Text
+message STTRequest {
+  AudioData audio = 1;
+  string language = 2;
+  float temperature = 3;
+  int32 beam_size = 4;
+}
+
+message STTResponse {
+  bool success = 1;
+  string text = 2;
+  string language = 3;
+  float confidence = 4;
+  float processing_time = 5;
+  repeated STTSegment segments = 6;
+  string error = 7;
+}
+
+message STTSegment {
+  float start = 1;
+  float end = 2;
+  string text = 3;
+  float confidence = 4;
+}
+
+// Text-to-Speech
+message TTSRequest {
+  string text = 1;
+  string voice_id = 2;
+  float speed = 3;
+  float pitch = 4;
+  string output_format = 5;
+}
+
+message TTSResponse {
+  bool success = 1;
+  AudioData audio = 2;
+  float duration = 3;
+  float processing_time = 4;
+  string error = 5;
+}
+
+// AI Processing
+message AIRequest {
+  string user_input = 1;
+  string session_id = 2;
+  string user_id = 3;
+  map<string, string> context = 4;
+  repeated ConversationTurn history = 5;
+}
+
+message AIResponse {
+  bool success = 1;
+  string response_text = 2;
+  float processing_time = 3;
+  float confidence = 4;
+  bool follow_up_expected = 5;
+  repeated AIAction actions = 6;
+  map<string, string> context_updates = 7;
+  string error = 8;
+}
+
+message ConversationTurn {
+  string role = 1;  // "user" or "assistant"
+  string content = 2;
+  int64 timestamp = 3;
+}
+
+message AIAction {
+  string type = 1;
+  map<string, string> parameters = 2;
+}
+
+// Health and Status
+message HealthCheckRequest {
+  string component = 1;
+}
+
+message HealthCheckResponse {
+  bool healthy = 1;
+  string status = 2;
+  map<string, string> metrics = 3;
+  int64 last_check = 4;
+}
+
+message SystemStatusRequest {}
+
+message SystemStatusResponse {
+  bool running = 1;
+  float uptime_hours = 2;
+  int32 active_sessions = 3;
+  map<string, ComponentStatus> components = 4;
+  SystemMetrics metrics = 5;
+}
+
+message ComponentStatus {
+  bool healthy = 1;
+  string status = 2;
+  int64 last_check = 3;
+  int32 error_count = 4;
+}
+
+message SystemMetrics {
+  int64 total_interactions = 1;
+  int64 successful_interactions = 2;
+  float average_response_time = 3;
+  float success_rate = 4;
+}
+
+// Command and Control
+message SystemCommand {
+  string command = 1;  // "shutdown", "restart", "pause", "resume"
+  map<string, string> parameters = 2;
+}
+
+message SystemCommandResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+// Session Management
+message SessionRequest {
+  string action = 1;  // "create", "update", "terminate", "get"
+  string session_id = 2;
+  string user_id = 3;
+  map<string, string> parameters = 4;
+}
+
+message SessionResponse {
+  bool success = 1;
+  string session_id = 2;
+  SessionData data = 3;
+  string error = 4;
+}
+
+message SessionData {
+  string id = 1;
+  string user_id = 2;
+  string state = 3;
+  int64 created_at = 4;
+  int64 last_activity = 5;
+  int32 turn_count = 6;
+  map<string, string> context = 7;
+}
+
+// Internal Service Definitions
+service WakeWordService {
+  rpc DetectWakeWord(WakeWordRequest) returns (WakeWordResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+service STTService {
+  rpc TranscribeSpeech(STTRequest) returns (STTResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+service TTSService {
+  rpc SynthesizeSpeech(TTSRequest) returns (TTSResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+service AIService {
+  rpc ProcessRequest(AIRequest) returns (AIResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+service SessionService {
+  rpc ManageSession(SessionRequest) returns (SessionResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
+
+service SystemService {
+  rpc GetStatus(SystemStatusRequest) returns (SystemStatusResponse);
+  rpc ExecuteCommand(SystemCommand) returns (SystemCommandResponse);
+  rpc CheckHealth(HealthCheckRequest) returns (HealthCheckResponse);
+}
