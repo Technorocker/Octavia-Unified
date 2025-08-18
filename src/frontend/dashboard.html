@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OCTAVIA Voice AI Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            color: #ffffff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .dashboard-container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: auto auto 1fr;
+            gap: 20px;
+            min-height: calc(100vh - 40px);
+        }
+
+        .header {
+            grid-column: 1 / -1;
+            text-align: center;
+            padding: 20px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 10px;
+            backdrop-filter: blur(10px);
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+            background: linear-gradient(45deg, #64ffda, #00bcd4);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .status-bar {
+            grid-column: 1 / -1;
+            display: flex;
+            justify-content: space-around;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 10px;
+            backdrop-filter: blur(10px);
+        }
+
+        .status-item {
+            text-align: center;
+        }
+
+        .status-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .status-label {
+            font-size: 0.9em;
+            opacity: 0.8;
+        }
+
+        .panel {
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 15px;
+            padding: 20px;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .panel-title {
+            font-size: 1.4em;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid rgba(100, 255, 218, 0.3);
+        }
+
+        .audio-panel {
+            grid-column: 1;
+        }
+
+        .pipeline-panel {
+            grid-column: 2;
+        }
+
+        .controls-panel {
+            grid-column: 1 / -1;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            padding: 20px;
+        }
+
+        .control-button {
+            padding: 12px 24px;
+            font-size: 1.1em;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            min-width: 120px;
+        }
+
+        .btn-start {
+            background: linear-gradient(45deg, #4caf50, #45a049);
+            color: white;
+        }
+
+        .btn-stop {
+            background: linear-gradient(45deg, #f44336, #da190b);
+            color: white;
+        }
+
+        .btn-test {
+            background: linear-gradient(45deg, #ff9800, #f57c00);
+            color: white;
+        }
+
+        .btn-emergency {
+            background: linear-gradient(45deg, #e91e63, #ad1457);
+            color: white;
+            font-weight: bold;
+        }
+
+        .control-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+        }
+
+        .control-button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .audio-visualizer {
+            margin: 20px 0;
+        }
+
+        .volume-meter {
+            background: rgba(0, 0, 0, 0.3);
+            height: 20px;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+
+        .volume-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #4caf50, #ffeb3b, #f44336);
+            width: 0%;
+            transition: width 0.1s ease;
+        }
+
+        .spectrum-bars {
+            display: flex;
+            align-items: flex-end;
+            height: 100px;
+            gap: 2px;
+            margin: 15px 0;
+        }
+
+        .spectrum-bar {
+            flex: 1;
+            background: linear-gradient(to top, #64ffda, #00bcd4);
+            min-height: 2px;
+            border-radius: 2px;
+            transition: height 0.1s ease;
+        }
+
+        .pipeline-states {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .state-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 8px;
+        }
+
+        .state-active {
+            background: rgba(76, 175, 80, 0.3);
+            border-left: 4px solid #4caf50;
+        }
+
+        .transcription-display {
+            background: rgba(0, 0, 0, 0.4);
+            padding: 15px;
+            border-radius: 8px;
+            margin: 15px 0;
+            min-height: 60px;
+            font-family: 'Courier New', monospace;
+        }
+
+        .transcription-text {
+            font-size: 1.1em;
+            line-height: 1.4;
+        }
+
+        .confidence-indicator {
+            margin-top: 10px;
+            font-size: 0.9em;
+            opacity: 0.8;
+        }
+
+        .health-metrics {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            margin: 15px 0;
+        }
+
+        .metric-item {
+            text-align: center;
+            padding: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 8px;
+        }
+
+        .metric-value {
+            font-size: 1.3em;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .connection-status {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 10px 15px;
+            border-radius: 20px;
+            font-size: 0.9em;
+            font-weight: bold;
+        }
+
+        .status-connected {
+            background: rgba(76, 175, 80, 0.8);
+        }
+
+        .status-disconnected {
+            background: rgba(244, 67, 54, 0.8);
+        }
+
+        .log-display {
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 8px;
+            height: 150px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+
+        .log-entry {
+            margin: 2px 0;
+            padding: 2px 0;
+        }
+
+        .log-info { color: #64ffda; }
+        .log-warning { color: #ffeb3b; }
+        .log-error { color: #f44336; }
+        .log-success { color: #4caf50; }
+
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+
+        .recording {
+            animation: pulse 1s infinite;
+        }
+    </style>
+</head>
+<body>
+    <div class="dashboard-container">
+        <div class="header">
+            <h1>OCTAVIA Voice AI Dashboard</h1>
+            <p>Professional Voice AI System Monitoring & Control</p>
+        </div>
+
+        <div class="status-bar">
+            <div class="status-item">
+                <div class="status-value" id="pipeline-state">INITIALIZING</div>
+                <div class="status-label">Pipeline State</div>
+            </div>
+            <div class="status-item">
+                <div class="status-value" id="audio-device">Unknown</div>
+                <div class="status-label">Audio Device</div>
+            </div>
+            <div class="status-item">
+                <div class="status-value" id="success-rate">0%</div>
+                <div class="status-label">Success Rate</div>
+            </div>
+            <div class="status-item">
+                <div class="status-value" id="uptime">0s</div>
+                <div class="status-label">Uptime</div>
+            </div>
+        </div>
+
+        <div class="panel audio-panel">
+            <div class="panel-title">Real-Time Audio Visualization</div>
+            
+            <div class="audio-visualizer">
+                <div>
+                    <strong>Volume Level:</strong>
+                    <div class="volume-meter">
+                        <div class="volume-bar" id="volume-bar"></div>
+                    </div>
+                    <div id="volume-text">0%</div>
+                </div>
+
+                <div>
+                    <strong>Frequency Spectrum:</strong>
+                    <div class="spectrum-bars" id="spectrum-display">
+                        <!-- Spectrum bars will be generated by JavaScript -->
+                    </div>
+                </div>
+
+                <div>
+                    <strong>VAD Confidence:</strong>
+                    <div class="volume-meter">
+                        <div class="volume-bar" id="vad-bar" style="background: linear-gradient(90deg, #2196f3, #64ffda);"></div>
+                    </div>
+                    <div id="vad-text">0%</div>
+                </div>
+            </div>
+
+            <div class="transcription-display">
+                <div class="panel-title">Live Transcription</div>
+                <div class="transcription-text" id="transcription-text">Waiting for speech...</div>
+                <div class="confidence-indicator" id="confidence-text">Confidence: 0%</div>
+            </div>
+        </div>
+
+        <div class="panel pipeline-panel">
+            <div class="panel-title">Pipeline Status</div>
+            
+            <div class="pipeline-states">
+                <div class="state-item" id="state-listening">
+                    <span>Listening for Wake Word</span>
+                    <span id="wake-confidence">0%</span>
+                </div>
+                <div class="state-item" id="state-wake-detected">
+                    <span>Wake Word Detected</span>
+                    <span>Ready</span>
+                </div>
+                <div class="state-item" id="state-recording">
+                    <span>Recording Command</span>
+                    <span id="recording-duration">0s</span>
+                </div>
+                <div class="state-item" id="state-processing">
+                    <span>Processing STT</span>
+                    <span id="stt-progress">0%</span>
+                </div>
+                <div class="state-item" id="state-ai">
+                    <span>AI Processing</span>
+                    <span id="ai-status">Idle</span>
+                </div>
+                <div class="state-item" id="state-tts">
+                    <span>TTS Generation</span>
+                    <span id="tts-progress">0%</span>
+                </div>
+            </div>
+
+            <div class="health-metrics">
+                <div class="metric-item">
+                    <div class="metric-value" id="total-interactions">0</div>
+                    <div>Total Interactions</div>
+                </div>
+                <div class="metric-item">
+                    <div class="metric-value" id="avg-response-time">0ms</div>
+                    <div>Avg Response Time</div>
+                </div>
+                <div class="metric-item">
+                    <div class="metric-value" id="cache-hits">0</div>
+                    <div>Cache Hits</div>
+                </div>
+                <div class="metric-item">
+                    <div class="metric-value" id="connected-clients">0</div>
+                    <div>Connected Clients</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="controls-panel">
+            <button class="control-button btn-start" id="btn-start" onclick="startMonitoring()">
+                Start Monitoring
+            </button>
+            <button class="control-button btn-stop" id="btn-stop" onclick="stopMonitoring()" disabled>
+                Stop Monitoring
+            </button>
+            <button class="control-button btn-test" id="btn-test" onclick="testWakeWord()">
+                Test Wake Word
+            </button>
+            <button class="control-button btn-emergency" id="btn-emergency" onclick="emergencyStop()">
+                Emergency Stop
+            </button>
+        </div>
+
+        <div class="panel" style="grid-column: 1 / -1;">
+            <div class="panel-title">System Log</div>
+            <div class="log-display" id="log-display">
+                <div class="log-entry log-info">Dashboard initialized</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="connection-status" id="connection-status">
+        Connecting...
+    </div>
+
+    <script>
+        // WebSocket connection
+        let ws = null;
+        let isMonitoring = false;
+        let reconnectAttempts = 0;
+        const maxReconnectAttempts = 5;
+
+        // Initialize spectrum display
+        function initSpectrumDisplay() {
+            const spectrumDisplay = document.getElementById('spectrum-display');
+            spectrumDisplay.innerHTML = '';
+            
+            for (let i = 0; i < 20; i++) {
+                const bar = document.createElement('div');
+                bar.className = 'spectrum-bar';
+                bar.style.height = '2px';
+                spectrumDisplay.appendChild(bar);
+            }
+        }
+
+        // Connect to WebSocket
+        function connectWebSocket() {
+            const wsUrl = `ws://${window.location.hostname}:4007`;
+            
+            try {
+                ws = new WebSocket(wsUrl);
+                
+                ws.onopen = function() {
+                    console.log('WebSocket connected');
+                    reconnectAttempts = 0;
+                    updateConnectionStatus(true);
+                    addLog('WebSocket connected successfully', 'success');
+                };
+                
+                ws.onmessage = function(event) {
+                    try {
+                        const data = JSON.parse(event.data);
+                        handleWebSocketMessage(data);
+                    } catch (e) {
+                        console.error('Error parsing WebSocket message:', e);
+                    }
+                };
+                
+                ws.onclose = function() {
+                    console.log('WebSocket disconnected');
+                    updateConnectionStatus(false);
+                    addLog('WebSocket disconnected', 'warning');
+                    
+                    // Attempt to reconnect
+                    if (reconnectAttempts < maxReconnectAttempts) {
+                        reconnectAttempts++;
+                        addLog(`Reconnection attempt ${reconnectAttempts}/${maxReconnectAttempts}`, 'info');
+                        setTimeout(connectWebSocket, 3000);
+                    } else {
+                        addLog('Max reconnection attempts reached', 'error');
+                    }
+                };
+                
+                ws.onerror = function(error) {
+                    console.error('WebSocket error:', error);
+                    addLog('WebSocket connection error', 'error');
+                };
+                
+            } catch (e) {
+                console.error('Failed to create WebSocket:', e);
+                addLog('Failed to create WebSocket connection', 'error');
+            }
+        }
+
+        // Handle WebSocket messages
+        function handleWebSocketMessage(data) {
+            switch (data.type) {
+                case 'initial_status':
+                    updateInitialStatus(data);
+                    break;
+                case 'audio_visualization':
+                    updateAudioVisualization(data.data);
+                    break;
+                case 'pipeline_status':
+                    updatePipelineStatus(data.data);
+                    break;
+                case 'system_health':
+                    updateSystemHealth(data.data);
+                    break;
+                case 'monitoring_started':
+                    isMonitoring = true;
+                    updateMonitoringButtons();
+                    addLog('Real-time monitoring started', 'success');
+                    break;
+                case 'monitoring_stopped':
+                    isMonitoring = false;
+                    updateMonitoringButtons();
+                    addLog('Real-time monitoring stopped', 'info');
+                    break;
+                case 'test_result':
+                    addLog(`Test result: ${data.message}`, data.success ? 'success' : 'error');
+                    break;
+                case 'emergency_stop_complete':
+                    addLog('Emergency stop completed', 'warning');
+                    break;
+                default:
+                    console.log('Unknown message type:', data.type);
+            }
+        }
+
+        // Update connection status
+        function updateConnectionStatus(connected) {
+            const statusEl = document.getElementById('connection-status');
+            if (connected) {
+                statusEl.textContent = 'Connected';
+                statusEl.className = 'connection-status status-connected';
+            } else {
+                statusEl.textContent = 'Disconnected';
+                statusEl.className = 'connection-status status-disconnected';
+            }
+        }
+
+        // Update initial status
+        function updateInitialStatus(data) {
+            addLog('Received initial status from server', 'info');
+            
+            if (data.pipeline_status) {
+                updatePipelineStatus(data.pipeline_status);
+            }
+            
+            if (data.audio_status) {
+                document.getElementById('audio-device').textContent = 
+                    data.audio_status.device_name || 'Unknown';
+            }
+            
+            if (data.system_health) {
+                updateSystemHealth(data.system_health);
+            }
+        }
+
+        // Update audio visualization
+        function updateAudioVisualization(data) {
+            // Volume meter
+            const volumePercent = Math.min(100, (data.volume_level / 1000) * 100);
+            document.getElementById('volume-bar').style.width = volumePercent + '%';
+            document.getElementById('volume-text').textContent = Math.round(volumePercent) + '%';
+            
+            // VAD confidence
+            const vadPercent = Math.round(data.vad_confidence * 100);
+            document.getElementById('vad-bar').style.width = vadPercent + '%';
+            document.getElementById('vad-text').textContent = vadPercent + '%';
+            
+            // Spectrum display
+            const spectrumBars = document.querySelectorAll('.spectrum-bar');
+            if (data.frequency_spectrum && data.frequency_spectrum.length > 0) {
+                data.frequency_spectrum.forEach((value, index) => {
+                    if (index < spectrumBars.length) {
+                        const height = Math.max(2, Math.min(100, value * 100));
+                        spectrumBars[index].style.height = height + '%';
+                    }
+                });
+            }
+        }
+
+        // Update pipeline status
+        function updatePipelineStatus(data) {
+            document.getElementById('pipeline-state').textContent = data.state || 'Unknown';
+            
+            if (data.success_rate !== undefined) {
+                document.getElementById('success-rate').textContent = 
+                    Math.round(data.success_rate * 100) + '%';
+            }
+            
+            if (data.total_interactions !== undefined) {
+                document.getElementById('total-interactions').textContent = data.total_interactions;
+            }
+            
+            if (data.average_time !== undefined) {
+                document.getElementById('avg-response-time').textContent = 
+                    Math.round(data.average_time * 1000) + 'ms';
+            }
+            
+            // Update state indicators
+            const stateElements = document.querySelectorAll('.state-item');
+            stateElements.forEach(el => el.classList.remove('state-active'));
+            
+            const currentStateId = `state-${data.state?.toLowerCase().replace(/_/g, '-')}`;
+            const currentStateEl = document.getElementById(currentStateId);
+            if (currentStateEl) {
+                currentStateEl.classList.add('state-active');
+            }
+        }
+
+        // Update system health
+        function updateSystemHealth(data) {
+            if (data.uptime !== undefined) {
+                const uptimeText = data.uptime < 3600 ? 
+                    Math.round(data.uptime) + 's' : 
+                    Math.round(data.uptime / 3600) + 'h';
+                document.getElementById('uptime').textContent = uptimeText;
+            }
+            
+            if (data.connected_clients !== undefined) {
+                document.getElementById('connected-clients').textContent = data.connected_clients;
+            }
+        }
+
+        // Control functions
+        function startMonitoring() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'start_monitoring' }));
+            } else {
+                addLog('WebSocket not connected', 'error');
+            }
+        }
+
+        function stopMonitoring() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'stop_monitoring' }));
+            }
+        }
+
+        function testWakeWord() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'test_wake_word' }));
+                addLog('Wake word test triggered', 'info');
+            } else {
+                addLog('WebSocket not connected', 'error');
+            }
+        }
+
+        function emergencyStop() {
+            if (confirm('Are you sure you want to emergency stop all voice services?')) {
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'emergency_stop' }));
+                    addLog('Emergency stop triggered', 'warning');
+                } else {
+                    addLog('WebSocket not connected', 'error');
+                }
+            }
+        }
+
+        // Update monitoring buttons
+        function updateMonitoringButtons() {
+            document.getElementById('btn-start').disabled = isMonitoring;
+            document.getElementById('btn-stop').disabled = !isMonitoring;
+        }
+
+        // Add log entry
+        function addLog(message, type = 'info') {
+            const logDisplay = document.getElementById('log-display');
+            const logEntry = document.createElement('div');
+            logEntry.className = `log-entry log-${type}`;
+            
+            const timestamp = new Date().toLocaleTimeString();
+            logEntry.textContent = `[${timestamp}] ${message}`;
+            
+            logDisplay.appendChild(logEntry);
+            logDisplay.scrollTop = logDisplay.scrollHeight;
+            
+            // Keep only last 100 entries
+            while (logDisplay.children.length > 100) {
+                logDisplay.removeChild(logDisplay.firstChild);
+            }
+        }
+
+        // Initialize dashboard
+        function initDashboard() {
+            initSpectrumDisplay();
+            connectWebSocket();
+            updateMonitoringButtons();
+            
+            // Request status every 10 seconds
+            setInterval(() => {
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    ws.send(JSON.stringify({ type: 'get_status' }));
+                }
+            }, 10000);
+            
+            addLog('Dashboard initialized', 'success');
+        }
+
+        // Start when page loads
+        window.addEventListener('load', initDashboard);
+    </script>
+</body>
+</html>

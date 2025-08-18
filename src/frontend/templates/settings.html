@@ -1,0 +1,501 @@
+{% extends "base.html" %}
+
+{% block title %}Settings - OCTAVIA Voice AI Dashboard{% endblock %}
+
+{% block header_title %}Dashboard Settings{% endblock %}
+{% block header_subtitle %}Configure Voice AI System Parameters{% endblock %}
+
+{% block content %}
+<div class="settings-container">
+    <div class="settings-panel">
+        <div class="panel-title">Audio Configuration</div>
+        
+        <div class="settings-group">
+            <label for="audio-device-select">Audio Input Device:</label>
+            <select id="audio-device-select" class="setting-input">
+                {% for device in audio_devices %}
+                <option value="{{ device.index }}" {{ 'selected' if device.selected else '' }}>
+                    {{ device.name }} ({{ device.type }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="settings-group">
+            <label for="sample-rate">Sample Rate:</label>
+            <select id="sample-rate" class="setting-input">
+                <option value="16000" {{ 'selected' if config.sample_rate == 16000 else '' }}>16 kHz (Voice Optimized)</option>
+                <option value="44100" {{ 'selected' if config.sample_rate == 44100 else '' }}>44.1 kHz (High Quality)</option>
+                <option value="48000" {{ 'selected' if config.sample_rate == 48000 else '' }}>48 kHz (Professional)</option>
+            </select>
+        </div>
+
+        <div class="settings-group">
+            <label for="chunk-size">Audio Chunk Size:</label>
+            <select id="chunk-size" class="setting-input">
+                <option value="240" {{ 'selected' if config.chunk_size == 240 else '' }}>240 (15ms - Ultra Low Latency)</option>
+                <option value="480" {{ 'selected' if config.chunk_size == 480 else '' }}>480 (30ms - Recommended)</option>
+                <option value="960" {{ 'selected' if config.chunk_size == 960 else '' }}>960 (60ms - High Quality)</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="settings-panel">
+        <div class="panel-title">Wake Word Configuration</div>
+        
+        <div class="settings-group">
+            <label for="wake-words">Wake Words (one per line):</label>
+            <textarea id="wake-words" class="setting-input" rows="4">{{ config.wake_words | join('\n') }}</textarea>
+        </div>
+
+        <div class="settings-group">
+            <label for="wake-confidence">Confidence Threshold:</label>
+            <input type="range" id="wake-confidence" class="setting-slider" 
+                   min="0.1" max="1.0" step="0.05" value="{{ config.wake_word_confidence }}">
+            <span class="slider-value">{{ (config.wake_word_confidence * 100) | round }}%</span>
+        </div>
+
+        <div class="settings-group">
+            <label for="wake-timeout">Wake Word Timeout:</label>
+            <input type="range" id="wake-timeout" class="setting-slider" 
+                   min="1" max="10" step="0.5" value="{{ config.wake_word_timeout }}">
+            <span class="slider-value">{{ config.wake_word_timeout }}s</span>
+        </div>
+    </div>
+
+    <div class="settings-panel">
+        <div class="panel-title">STT Configuration</div>
+        
+        <div class="settings-group">
+            <label for="stt-model">STT Model:</label>
+            <select id="stt-model" class="setting-input">
+                {% for model in stt_models %}
+                <option value="{{ model.name }}" {{ 'selected' if model.name == config.stt_model else '' }}>
+                    {{ model.display_name }} ({{ model.size }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="settings-group">
+            <label for="max-recording">Max Recording Duration:</label>
+            <input type="range" id="max-recording" class="setting-slider" 
+                   min="5" max="30" step="1" value="{{ config.max_recording_duration }}">
+            <span class="slider-value">{{ config.max_recording_duration }}s</span>
+        </div>
+
+        <div class="settings-group">
+            <label for="silence-timeout">Silence Timeout:</label>
+            <input type="range" id="silence-timeout" class="setting-slider" 
+                   min="0.5" max="5.0" step="0.1" value="{{ config.silence_timeout }}">
+            <span class="slider-value">{{ config.silence_timeout }}s</span>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="vad-enabled" {{ 'checked' if config.vad_enabled else '' }}>
+                Enable Voice Activity Detection
+            </label>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="cache-enabled" {{ 'checked' if config.cache_enabled else '' }}>
+                Enable STT Response Caching
+            </label>
+        </div>
+    </div>
+
+    <div class="settings-panel">
+        <div class="panel-title">Dashboard Configuration</div>
+        
+        <div class="settings-group">
+            <label for="update-rate">Update Rate:</label>
+            <select id="update-rate" class="setting-input">
+                <option value="5" {{ 'selected' if config.update_rate == 5 else '' }}>5 Hz (Conservative)</option>
+                <option value="10" {{ 'selected' if config.update_rate == 10 else '' }}>10 Hz (Recommended)</option>
+                <option value="20" {{ 'selected' if config.update_rate == 20 else '' }}>20 Hz (High Performance)</option>
+            </select>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="real-time-transcription" {{ 'checked' if config.real_time_transcription else '' }}>
+                Enable Real-time Transcription Display
+            </label>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="spectrum-analyzer" {{ 'checked' if config.spectrum_analyzer else '' }}>
+                Enable Spectrum Analyzer
+            </label>
+        </div>
+
+        <div class="settings-group">
+            <label for="log-level">Log Level:</label>
+            <select id="log-level" class="setting-input">
+                <option value="DEBUG" {{ 'selected' if config.log_level == 'DEBUG' else '' }}>Debug</option>
+                <option value="INFO" {{ 'selected' if config.log_level == 'INFO' else '' }}>Info</option>
+                <option value="WARNING" {{ 'selected' if config.log_level == 'WARNING' else '' }}>Warning</option>
+                <option value="ERROR" {{ 'selected' if config.log_level == 'ERROR' else '' }}>Error</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="settings-panel">
+        <div class="panel-title">Performance & Monitoring</div>
+        
+        <div class="settings-group">
+            <label for="max-workers">Max Worker Threads:</label>
+            <input type="range" id="max-workers" class="setting-slider" 
+                   min="1" max="8" step="1" value="{{ config.max_workers }}">
+            <span class="slider-value">{{ config.max_workers }}</span>
+        </div>
+
+        <div class="settings-group">
+            <label for="buffer-duration">Audio Buffer Duration:</label>
+            <input type="range" id="buffer-duration" class="setting-slider" 
+                   min="5" max="30" step="1" value="{{ config.buffer_duration }}">
+            <span class="slider-value">{{ config.buffer_duration }}s</span>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="performance-monitoring" {{ 'checked' if config.performance_monitoring else '' }}>
+                Enable Performance Monitoring
+            </label>
+        </div>
+
+        <div class="settings-group">
+            <label class="checkbox-label">
+                <input type="checkbox" id="gpu-acceleration" {{ 'checked' if config.gpu_acceleration else '' }}>
+                Enable GPU Acceleration (CUDA)
+            </label>
+        </div>
+    </div>
+</div>
+
+<div class="settings-actions">
+    <button class="control-button btn-test" onclick="testConfiguration()">
+        Test Configuration
+    </button>
+    <button class="control-button btn-start" onclick="saveSettings()">
+        Save Settings
+    </button>
+    <button class="control-button btn-stop" onclick="resetToDefaults()">
+        Reset to Defaults
+    </button>
+    <button class="control-button" onclick="exportSettings()">
+        Export Settings
+    </button>
+    <button class="control-button" onclick="importSettings()">
+        Import Settings
+    </button>
+</div>
+
+<div class="settings-status" id="settings-status">
+    Ready to configure settings
+</div>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+.settings-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+    gap: 20px;
+    margin-bottom: 30px;
+}
+
+.settings-panel {
+    background: rgba(0, 0, 0, 0.2);
+    border-radius: 15px;
+    padding: 20px;
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.settings-group {
+    margin-bottom: 20px;
+}
+
+.settings-group label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 500;
+    color: #64ffda;
+}
+
+.setting-input {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.3);
+    color: #ffffff;
+    font-size: 14px;
+}
+
+.setting-input:focus {
+    outline: none;
+    border-color: #64ffda;
+    box-shadow: 0 0 0 2px rgba(100, 255, 218, 0.2);
+}
+
+.setting-slider {
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.2);
+    outline: none;
+    margin-right: 10px;
+}
+
+.setting-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #64ffda;
+    cursor: pointer;
+}
+
+.slider-value {
+    display: inline-block;
+    min-width: 50px;
+    text-align: center;
+    font-weight: bold;
+    color: #64ffda;
+}
+
+.checkbox-label {
+    display: flex !important;
+    align-items: center;
+    cursor: pointer;
+}
+
+.checkbox-label input[type="checkbox"] {
+    width: auto !important;
+    margin-right: 10px;
+    transform: scale(1.2);
+}
+
+.settings-actions {
+    display: flex;
+    justify-content: center;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin: 30px 0;
+}
+
+.settings-status {
+    text-align: center;
+    padding: 15px;
+    background: rgba(0, 0, 0, 0.3);
+    border-radius: 8px;
+    margin-top: 20px;
+}
+
+textarea.setting-input {
+    resize: vertical;
+    min-height: 80px;
+    font-family: 'Courier New', monospace;
+}
+
+select.setting-input option {
+    background: #1e3c72;
+    color: #ffffff;
+}
+
+.setting-description {
+    font-size: 0.9em;
+    color: rgba(255, 255, 255, 0.7);
+    margin-top: 5px;
+}
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// Settings management
+function updateSliderValue(sliderId, valueId) {
+    const slider = document.getElementById(sliderId);
+    const valueDisplay = document.getElementById(valueId);
+    if (slider && valueDisplay) {
+        valueDisplay.textContent = slider.value + (sliderId.includes('timeout') ? 's' : 
+                                                  sliderId.includes('confidence') ? '%' : '');
+    }
+}
+
+// Set up slider event listeners
+document.addEventListener('DOMContentLoaded', function() {
+    const sliders = document.querySelectorAll('.setting-slider');
+    sliders.forEach(slider => {
+        slider.addEventListener('input', function() {
+            const valueSpan = this.nextElementSibling;
+            if (valueSpan && valueSpan.classList.contains('slider-value')) {
+                let value = this.value;
+                let suffix = '';
+                
+                if (this.id.includes('confidence')) {
+                    value = Math.round(value * 100);
+                    suffix = '%';
+                } else if (this.id.includes('timeout') || this.id.includes('recording') || 
+                          this.id.includes('buffer') || this.id.includes('silence')) {
+                    suffix = 's';
+                }
+                
+                valueSpan.textContent = value + suffix;
+            }
+        });
+    });
+});
+
+function testConfiguration() {
+    const status = document.getElementById('settings-status');
+    status.textContent = 'Testing configuration...';
+    status.style.background = 'rgba(255, 152, 0, 0.3)';
+    
+    // Collect all settings
+    const settings = collectSettings();
+    
+    // Send test request to backend
+    if (window.voiceDashboard && window.voiceDashboard.isWebSocketReady()) {
+        window.voiceDashboard.sendMessage({
+            type: 'test_configuration',
+            settings: settings
+        });
+        
+        setTimeout(() => {
+            status.textContent = 'Configuration test completed - check logs for results';
+            status.style.background = 'rgba(76, 175, 80, 0.3)';
+        }, 3000);
+    } else {
+        status.textContent = 'WebSocket not connected - cannot test configuration';
+        status.style.background = 'rgba(244, 67, 54, 0.3)';
+    }
+}
+
+function saveSettings() {
+    const status = document.getElementById('settings-status');
+    status.textContent = 'Saving settings...';
+    status.style.background = 'rgba(255, 152, 0, 0.3)';
+    
+    const settings = collectSettings();
+    
+    // Send save request to backend
+    if (window.voiceDashboard && window.voiceDashboard.isWebSocketReady()) {
+        window.voiceDashboard.sendMessage({
+            type: 'save_settings',
+            settings: settings
+        });
+        
+        setTimeout(() => {
+            status.textContent = 'Settings saved successfully';
+            status.style.background = 'rgba(76, 175, 80, 0.3)';
+        }, 1000);
+    } else {
+        status.textContent = 'WebSocket not connected - cannot save settings';
+        status.style.background = 'rgba(244, 67, 54, 0.3)';
+    }
+}
+
+function resetToDefaults() {
+    if (confirm('Are you sure you want to reset all settings to defaults?')) {
+        location.reload(); // Simple reset - reload with defaults
+    }
+}
+
+function exportSettings() {
+    const settings = collectSettings();
+    const dataStr = JSON.stringify(settings, null, 2);
+    const dataBlob = new Blob([dataStr], {type: 'application/json'});
+    
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(dataBlob);
+    link.download = 'octavia-settings.json';
+    link.click();
+}
+
+function importSettings() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    
+    input.onchange = function(event) {
+        const file = event.target.files[0];
+        if (file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const settings = JSON.parse(e.target.result);
+                    applySettings(settings);
+                    document.getElementById('settings-status').textContent = 'Settings imported successfully';
+                } catch (error) {
+                    alert('Error importing settings: ' + error.message);
+                }
+            };
+            reader.readAsText(file);
+        }
+    };
+    
+    input.click();
+}
+
+function collectSettings() {
+    return {
+        // Audio settings
+        audio_device: document.getElementById('audio-device-select').value,
+        sample_rate: parseInt(document.getElementById('sample-rate').value),
+        chunk_size: parseInt(document.getElementById('chunk-size').value),
+        
+        // Wake word settings
+        wake_words: document.getElementById('wake-words').value.split('\n').filter(w => w.trim()),
+        wake_word_confidence: parseFloat(document.getElementById('wake-confidence').value),
+        wake_word_timeout: parseFloat(document.getElementById('wake-timeout').value),
+        
+        // STT settings
+        stt_model: document.getElementById('stt-model').value,
+        max_recording_duration: parseFloat(document.getElementById('max-recording').value),
+        silence_timeout: parseFloat(document.getElementById('silence-timeout').value),
+        vad_enabled: document.getElementById('vad-enabled').checked,
+        cache_enabled: document.getElementById('cache-enabled').checked,
+        
+        // Dashboard settings
+        update_rate: parseInt(document.getElementById('update-rate').value),
+        real_time_transcription: document.getElementById('real-time-transcription').checked,
+        spectrum_analyzer: document.getElementById('spectrum-analyzer').checked,
+        log_level: document.getElementById('log-level').value,
+        
+        // Performance settings
+        max_workers: parseInt(document.getElementById('max-workers').value),
+        buffer_duration: parseFloat(document.getElementById('buffer-duration').value),
+        performance_monitoring: document.getElementById('performance-monitoring').checked,
+        gpu_acceleration: document.getElementById('gpu-acceleration').checked
+    };
+}
+
+function applySettings(settings) {
+    // Apply settings to form elements
+    Object.keys(settings).forEach(key => {
+        const element = document.getElementById(key.replace(/_/g, '-'));
+        if (element) {
+            if (element.type === 'checkbox') {
+                element.checked = settings[key];
+            } else if (element.tagName === 'TEXTAREA' && Array.isArray(settings[key])) {
+                element.value = settings[key].join('\n');
+            } else {
+                element.value = settings[key];
+            }
+            
+            // Update slider values
+            if (element.classList.contains('setting-slider')) {
+                const event = new Event('input');
+                element.dispatchEvent(event);
+            }
+        }
+    });
+}
+</script>
+{% endblock %}

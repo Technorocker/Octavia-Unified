@@ -4,10 +4,10 @@ about: Suggest an idea for this project
 title: Feature request - [X]
 labels: enhancement
 assignees: snakers4
-
 ---
 
-## 🚀 Feature
+## Feature
+
 <!-- A clear and concise description of the feature proposal -->
 
 ## Motivation

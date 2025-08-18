@@ -172,7 +172,7 @@ class InteractiveTTS:
             output_file = "tts_output.wav"
             try:
                 sf.write(output_file, audio, self.sample_rate)
-                print(f"💾 Audio saved to {output_file}")
+                print(f"  Audio saved to {output_file}")
             except Exception as save_error:
                 print(f"[ERROR] Could not save audio: {save_error}")
 

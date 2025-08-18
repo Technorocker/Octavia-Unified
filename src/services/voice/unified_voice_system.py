@@ -15,7 +15,7 @@ import os
 import sys
 import signal
 import queue
-import nltk
+# NLTK is imported in styletts2_integration.py with proper path configuration
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 import vosk
@@ -613,10 +613,9 @@ class OctaviaUnifiedVoiceSystem:
                 speaker_file = self._find_speaker_file(styletts2_root)
                 if speaker_file:
                     self.logger.debug(f"Using speaker reference: {speaker_file}")
-                    engine.default_speaker_file = speaker_file
 
-                # Initialize engine components
-                if not engine.initialize():
+                # Initialize engine components with speaker file
+                if not engine.initialize(speaker_file):
                     return self._setup_fallback_tts("StyleTTS2 initialization failed")
 
                 self.tts_engine = {

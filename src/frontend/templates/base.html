@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OCTAVIA Voice AI Dashboard{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/dashboard.css">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    <nav class="navigation">
+        <div class="nav-brand">
+            <h2>OCTAVIA</h2>
+        </div>
+        <div class="nav-links">
+            <a href="/" class="nav-link">Dashboard</a>
+            <a href="/settings" class="nav-link">Settings</a>
+            <a href="/sysinfo" class="nav-link">System Info</a>
+        </div>
+    </nav>
+
+    <div class="dashboard-container">
+        <div class="header">
+            <h1>{% block header_title %}OCTAVIA Voice AI Dashboard{% endblock %}</h1>
+            <p>{% block header_subtitle %}Professional Voice AI System Monitoring & Control{% endblock %}</p>
+        </div>
+
+        {% block content %}{% endblock %}
+    </div>
+
+    <div class="connection-status" id="connection-status">
+        Connecting...
+    </div>
+
+    <script src="/static/js/dashboard-core.js"></script>
+    {% block extra_js %}{% endblock %}
+</body>
+</html>
