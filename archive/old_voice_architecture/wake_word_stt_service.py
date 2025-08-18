@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from enum import Enum
 import torch
 
-from .wake_word_listener import WakeWordIntegration
+from .wakeword_integration import SimpleWakeWordIntegration
 from .audio_infrastructure import UnifiedAudioInfrastructure
-from .enhanced_stt_engine import EnhancedSTTEngine, EnhancedSTTConfig
+from .stt_integration import SimpleSTTIntegration
 
 
 class STTState(Enum):
