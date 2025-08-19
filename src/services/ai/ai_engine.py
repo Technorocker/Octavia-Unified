@@ -179,12 +179,30 @@ class AIEngine:
             # Get supervisor client directly for optimal performance
             supervisor_client = self.supervisor._get_model("supervisor", "supervisor")
             
+            # Determine response length based on query type
+            is_complex_query = any(word in query.lower() for word in [
+                "explain", "how does", "why does", "what is", "describe", "tell me about",
+                "list", "compare", "difference", "steps", "process", "history", 
+                "story", "tell me", "narrative", "example"
+            ])
+            
+            # Adjust token count based on query complexity  
+            if is_complex_query:
+                num_predict = 250  # Much longer for complex queries like stories
+                prompt = f"As an AI assistant, please provide a complete response to: {query}"
+            else:
+                num_predict = 150  # Longer standard length
+                prompt = f"As an AI assistant, please respond to: {query}"
+            
+            if validate_only:
+                num_predict = 10
+            
             response = supervisor_client.generate(
                 model=self.config.supervisor_model,
-                prompt=f"As an AI assistant, please give a brief response to: {query}",
+                prompt=prompt,
                 stream=False,
                 options={
-                    "num_predict": 80 if not validate_only else 10,  # Shorter responses for voice
+                    "num_predict": num_predict,
                     "temperature": 0.3,  # Slightly higher for faster generation
                     "top_p": 0.9,  # Add top_p for faster sampling
                     "top_k": 40,   # Limit choices for speed
@@ -197,16 +215,23 @@ class AIEngine:
             # Update performance statistics
             self._update_stats(processing_time)
             
+            # Check for response truncation
+            response_text = response['response'].strip()
+            is_truncated = self._detect_truncation(response_text, response.get('eval_count', 0), num_predict)
+            
             # Create standardized response
             ai_response = AIResponse(
-                content=response['response'],
+                content=response_text,
                 confidence=1.0,  # Direct supervisor calls have high confidence
                 processing_time=processing_time,
                 source="supervisor_direct",
                 metadata={
                     "model": self.config.supervisor_model,
                     "tokens_predicted": response.get('eval_count', 0),
-                    "is_hot": processing_time < 3.0
+                    "is_hot": processing_time < 3.0,
+                    "is_truncated": is_truncated,
+                    "original_query": query,
+                    "num_predict_used": num_predict
                 }
             )
             
@@ -226,6 +251,32 @@ class AIEngine:
                 metadata={"error": str(e)}
             )
     
+    def _detect_truncation(self, response_text: str, tokens_used: int, token_limit: int) -> bool:
+        """Detect if response was likely truncated"""
+        if not response_text:
+            return False
+            
+        # Check if we hit the token limit
+        if tokens_used >= token_limit * 0.95:  # Within 95% of limit
+            return True
+            
+        # Check for incomplete sentences
+        truncation_indicators = [
+            # Ends mid-sentence (no proper ending punctuation)
+            not response_text.endswith(('.', '!', '?', '"', "'", ')', ']', '}')),
+            # Ends with incomplete words or phrases
+            response_text.endswith((' ', '\n', '\t')),
+            # Ends with connecting words that suggest continuation
+            any(response_text.lower().endswith(word) for word in [
+                ' and', ' but', ' or', ' so', ' then', ' he', ' she', ' it', 
+                ' they', ' the', ' a', ' an', ' that', ' which', ' who',
+                ' when', ' where', ' how', ' why', ' because', ' since',
+                ' however', ' therefore', ' meanwhile', ' furthermore'
+            ])
+        ]
+        
+        return any(truncation_indicators)
+
     def _update_stats(self, processing_time: float) -> None:
         """Update performance statistics"""
         self.performance_stats["total_requests"] += 1

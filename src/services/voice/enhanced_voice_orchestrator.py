@@ -124,6 +124,11 @@ class EnhancedVoicePipelineOrchestrator:
         self.config = config or self._create_default_config()
         self.on_interaction_complete = on_interaction_complete
         self.on_state_change = on_state_change
+        
+        # Conversation state for continuations
+        self.last_ai_response = None
+        self.last_query = None
+        self.pending_continuation = False
 
         # Enhanced components
         self.audio_infrastructure = None
@@ -828,8 +833,18 @@ class EnhancedVoicePipelineOrchestrator:
                                                     
                                                     if ai_response:
                                                         self.logger.info(f"AI Response: {ai_response}")
+                                                        
+                                                        # Store the full response for potential continuation
+                                                        self.last_ai_response = ai_response
+                                                        
                                                         # Play TTS response
                                                         self.logger.info("Generating TTS response...")
+                                                        
+                                                        # Pause wake word detection during TTS
+                                                        if self.wake_word_service and hasattr(self.wake_word_service, 'pause_for_tts'):
+                                                            self.wake_word_service.pause_for_tts()
+                                                            self.logger.debug("Wake word detection paused for TTS")
+                                                        
                                                         try:
                                                             if self.tts_service:
                                                                 audio_bytes = self.tts_service.synthesize_speech(ai_response)
@@ -842,6 +857,9 @@ class EnhancedVoicePipelineOrchestrator:
                                                                             self.logger.info("TTS playback completed through audio infrastructure")
                                                                         else:
                                                                             self.logger.warning("TTS playback failed through audio infrastructure")
+                                                                        
+                                                                        # Reset to listening state after TTS completion
+                                                                        self._reset_to_listening_state()
                                                                     else:
                                                                         # Direct playback fallback
                                                                         self.logger.info("Playing TTS audio directly...")
@@ -850,16 +868,24 @@ class EnhancedVoicePipelineOrchestrator:
                                                                             self.logger.info("TTS playback completed")
                                                                         else:
                                                                             self.logger.warning("TTS direct playback failed")
+                                                                        
+                                                                        # Reset to listening state after TTS completion
+                                                                        self._reset_to_listening_state()
                                                                 else:
                                                                     self.logger.error("TTS audio generation failed")
+                                                                    self._reset_to_listening_state()
                                                             else:
                                                                 self.logger.warning("TTS service not available")
+                                                                self._reset_to_listening_state()
                                                         except Exception as tts_e:
                                                             self.logger.error(f"TTS processing error: {tts_e}")
+                                                            self._reset_to_listening_state()
                                                     else:
                                                         self.logger.warning("No AI response received")
+                                                        self._reset_to_listening_state()
                                                 except Exception as e:
                                                     self.logger.error(f"AI processing thread error: {e}")
+                                                    self._reset_to_listening_state()
                                             
                                             # Start AI processing in background thread
                                             ai_thread = threading.Thread(target=run_ai_processing, daemon=True)
@@ -918,6 +944,18 @@ class EnhancedVoicePipelineOrchestrator:
             if not self.ai_engine:
                 return None
             
+            # Check for continuation request
+            if command.lower().strip() in ['continue', 'go on', 'keep going', 'more', 'finish']:
+                if self.pending_continuation and self.last_query:
+                    self.logger.info("Processing continuation request...")
+                    return self._get_continuation_response()
+                else:
+                    return "I don't have anything to continue. Please ask me a new question."
+            
+            # Store query for potential continuation
+            self.last_query = command
+            self.pending_continuation = False
+            
             # Direct synchronous call to AI engine for faster processing
             import asyncio
             loop = asyncio.new_event_loop()
@@ -926,7 +964,16 @@ class EnhancedVoicePipelineOrchestrator:
                 response = loop.run_until_complete(self.ai_engine.process_query(command))
                 
                 if response and response.confidence > 0:
-                    return response.content.strip()
+                    response_text = response.content.strip()
+                    
+                    # Check if response was truncated
+                    is_truncated = response.metadata.get("is_truncated", False)
+                    if is_truncated:
+                        self.pending_continuation = True
+                        response_text += " Would you like me to continue? Just say 'continue'."
+                        self.logger.info("Response was truncated - offering continuation")
+                    
+                    return response_text
                 else:
                     error_msg = response.metadata.get("error", "Unknown error") if response else "No response"
                     self.logger.error(f"AI processing failed: {error_msg}")
@@ -937,6 +984,62 @@ class EnhancedVoicePipelineOrchestrator:
         except Exception as e:
             self.logger.error(f"AI command processing error: {e}")
             return None
+
+    def _get_continuation_response(self) -> str:
+        """Get continuation of previous response"""
+        try:
+            if not self.ai_engine or not self.last_query:
+                return None
+                
+            continuation_prompt = f"Please continue your previous response to: {self.last_query}. Pick up where you left off and complete the response."
+            
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                response = loop.run_until_complete(self.ai_engine.process_query(continuation_prompt))
+                
+                if response and response.confidence > 0:
+                    self.pending_continuation = False  # Clear continuation state
+                    return response.content.strip()
+                else:
+                    return "I'm sorry, I couldn't continue the previous response."
+            finally:
+                loop.close()
+                
+        except Exception as e:
+            self.logger.error(f"Continuation processing error: {e}")
+            return "I'm sorry, I encountered an error while continuing."
+
+    def _reset_to_listening_state(self):
+        """Reset system to listening state after completing interaction"""
+        try:
+            self.logger.info("Resetting to listening state - ready for next wake word")
+            
+            # Reset state flags
+            self.is_recording = False
+            self.is_speaking = False
+            
+            # Return to listening state
+            self._set_state(EnhancedPipelineState.LISTENING)
+            
+            # Re-enable wake word detection properly
+            if self.wake_word_service:
+                if hasattr(self.wake_word_service, 'resume_after_tts'):
+                    self.wake_word_service.resume_after_tts()
+                    self.logger.info("Wake word detection resumed after TTS")
+                if hasattr(self.wake_word_service, 'resume_after_stt'):
+                    self.wake_word_service.resume_after_stt()
+                    self.logger.info("Wake word detection resumed after STT")
+                
+                # Ensure the service is in proper listening state
+                if hasattr(self.wake_word_service, 'start_detection'):
+                    if not self.wake_word_service.running:
+                        self.wake_word_service.start_detection()
+                        self.logger.info("Wake word detection restarted")
+                
+        except Exception as e:
+            self.logger.error(f"Error resetting to listening state: {e}")
 
     async def _process_stt(self, audio_data):
         """Process STT with enhanced confidence"""
