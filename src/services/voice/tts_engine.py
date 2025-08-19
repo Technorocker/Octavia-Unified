@@ -8,6 +8,7 @@ import os
 import sys
 import logging
 import time
+import warnings
 import torch
 import numpy as np
 from typing import Optional, Dict, Any, List, Tuple
@@ -18,6 +19,12 @@ import contextlib
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+
+# Suppress PyTorch warnings from StyleTTS2 models for cleaner logs
+warnings.filterwarnings("ignore", message=".*torch.nn.utils.weight_norm.*")
+warnings.filterwarnings("ignore", message=".*dropout.*num_layers.*")
+warnings.filterwarnings("ignore", category=FutureWarning, message=".*weight_norm.*")
+warnings.filterwarnings("ignore", category=UserWarning, message=".*dropout.*num_layers.*")
 
 # Set NLTK data path to local models directory BEFORE any NLTK usage
 import nltk

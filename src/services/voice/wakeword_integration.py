@@ -61,7 +61,8 @@ class EnhancedWakeWordEngine:
         wake_words: List[str] = None,
         confidence_threshold: float = 0.8,
         model_path: str = None,
-        interrupt_words: List[str] = None
+        interrupt_words: List[str] = None,
+        detection_callback: Callable[[WakeWordDetection], None] = None
     ):
         self.logger = logging.getLogger(__name__)
         
@@ -69,6 +70,7 @@ class EnhancedWakeWordEngine:
         self.wake_words = [word.lower().strip() for word in (wake_words or ["octavia", "computer"])]
         self.base_confidence_threshold = confidence_threshold
         self.interrupt_words = set(word.lower().strip() for word in (interrupt_words or ["stop", "cancel", "nevermind"]))
+        self.detection_callback = detection_callback
         
         # State management
         self.state = WakeWordState.STOPPED
@@ -245,7 +247,8 @@ class EnhancedWakeWordEngine:
                     
                     # If wake word is surrounded by many TV indicators, reject
                     context_tv_count = sum(1 for word in context_words if word in tv_indicators)
-                    if context_tv_count > 2:  # Too much TV context
+                    if context_tv_count > 3:  # More lenient - allow more TV context for exact matches
+                        self.logger.debug(f"Wake word '{wake_word}' rejected due to TV context (count: {context_tv_count})")
                         continue
                 
                 # Enhanced adaptive confidence for living room environment
@@ -415,11 +418,27 @@ class EnhancedWakeWordEngine:
                     text = result.get("text", "").strip()
                     confidence = result.get("confidence", 0.0)
                     
+                    # Debug: Log all recognized text
+                    if text:
+                        self.logger.debug(f"VOSK recognized: '{text}' (conf: {confidence:.2f})")
+                    
                     if text:
                         detection = self._check_wake_word_with_adaptive_confidence(
                             text, confidence, is_partial=False, audio_level=rms
                         )
                         if detection:
+                            # Call detection callback if available
+                            if self.detection_callback:
+                                self.detection_callback(detection)
+                            
+                            # Reset VOSK recognizer to clear the buffer and prevent long accumulations
+                            try:
+                                self.recognizer = KaldiRecognizer(self.model, 16000)
+                                self.recognizer.SetWords(True)
+                                self.logger.debug("VOSK recognizer reset after wake word detection")
+                            except Exception as e:
+                                self.logger.warning(f"Failed to reset VOSK recognizer: {e}")
+                            
                             return detection
                 
                 else:
@@ -427,11 +446,18 @@ class EnhancedWakeWordEngine:
                     partial_result = json.loads(self.recognizer.PartialResult())
                     partial_text = partial_result.get("partial", "").strip()
                     
+                    # Debug: Log partial results occasionally 
+                    if partial_text and len(partial_text) > 3:
+                        self.logger.debug(f"VOSK partial: '{partial_text}'")
+                    
                     if partial_text and len(partial_text.split()) >= 1:
                         detection = self._check_wake_word_with_adaptive_confidence(
                             partial_text, 0.0, is_partial=True, audio_level=rms
                         )
                         if detection:
+                            # Call detection callback if available  
+                            if self.detection_callback:
+                                self.detection_callback(detection)
                             return detection
             
             except Exception as e:
@@ -610,10 +636,11 @@ class SimpleWakeWordIntegration:
         self.logger = logging.getLogger(__name__)
         self.on_wake_word_detected = on_wake_word_detected
         
-        # Create enhanced engine
+        # Create enhanced engine with callback
         self.engine = EnhancedWakeWordEngine(
             wake_words=wake_words or ["octavia", "computer"],
-            confidence_threshold=confidence_threshold
+            confidence_threshold=confidence_threshold,
+            detection_callback=self._on_engine_detection
         )
         
         # Audio infrastructure integration
@@ -625,6 +652,13 @@ class SimpleWakeWordIntegration:
         self.last_detection = None
         
         self.logger.info("Simple Wake Word Integration initialized")
+    
+    def _on_engine_detection(self, detection: WakeWordDetection):
+        """Handle detection from the enhanced engine"""
+        self.last_detection = detection
+        if self.on_wake_word_detected:
+            self.logger.info(f"Triggering wake word callback for: {detection.word}")
+            self.on_wake_word_detected(detection.word)
     
     def add_audio_chunk(self, audio_data: bytes) -> bool:
         """Add audio chunk and check for wake word detection"""

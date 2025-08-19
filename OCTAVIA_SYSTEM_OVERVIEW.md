@@ -158,7 +158,7 @@ O:\Octavia\
 │   │   ├── wake_word_listener.py         # Your proven wake word code
 │   │   ├── wake_word_stt_service.py      # Unified STT integration
 │   │   ├── enhanced_stt_engine.py        # Enhanced STT with caching
-│   │   └── voice_pipeline_orchestrator.py # Main coordinator
+│   │   └── enhanced_voice_orchestrator.py # Main coordinator (enhanced)
 │   ├── services/performance/             # Performance optimization
 │   │   └── gpu_optimizer.py              # RTX 3060 optimization
 │   ├── services/reliability/             # Enterprise reliability

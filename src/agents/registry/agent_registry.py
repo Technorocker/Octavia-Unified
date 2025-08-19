@@ -120,7 +120,8 @@ class AgentRegistry:
             raise ValueError(f"Agent must inherit from BaseAgent, got {type(agent)}")
 
         if agent.name in self.agents:
-            self.logger.warning(f"Agent {agent.name} already registered, replacing")
+            self.logger.debug(f"Agent {agent.name} already registered, skipping duplicate")
+            return  # Skip duplicate registration
 
         # Perform health check
         try:

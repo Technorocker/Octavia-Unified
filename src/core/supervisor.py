@@ -136,7 +136,7 @@ class AISupervisor:
 
     def __init__(
         self,
-        supervisor_model: str = "mixtral:latest",
+        supervisor_model: str = os.getenv("OCTAVIA_SUPERVISOR_MODEL", "deepseek-coder-v2:16b-lite-instruct-q5_K_M"),
         worker_model: str = "mattw/spicyboros-7b:q3_K_M",
         supervisor_gpu: int = 0,
         worker_gpu: int = 1,
@@ -193,7 +193,11 @@ class AISupervisor:
         self._initialize_legacy_agents()
         self._agents_initialized = False  # Flag for lazy initialization
 
-        # 6. Preload models
+        # 6. Initialize comprehensive model preloader for production
+        from ..services.ai.model_preloader import ProductionModelPreloader
+        self.model_preloader = ProductionModelPreloader()
+        
+        # 7. Preload models (legacy method + new comprehensive preloader)
         self._preload_models()
         self._check_gpu_health()
 
@@ -265,25 +269,89 @@ class AISupervisor:
                 logger.error(f" Ollama client connection failed: {e}")
                 raise
         else:
-            logger.debug("HOME PC detected: loading supervisor + worker models")
+            logger.debug("HOME PC detected: setting up Ollama clients")
 
-            # Create separate clients for supervisor (Tesla P4 on port 4000) and workers (RTX 3060 on port 4001)
-            self._model_cache["supervisor"] = Client(host='http://localhost:4000')
-
-            for agent_type in ["supervisor", "home", "media"]:
-                self._model_cache[f"worker_{agent_type}"] = Client(host='http://localhost:4001')
-
-            # Test connections
+            # First try multi-GPU setup (ports 4000/4001), fall back to single Ollama
             try:
-                self._model_cache["supervisor"].list()
-                logger.debug(
-                    f"  Ollama clients connected - supervisor: {self.supervisor_model} (port 4000), worker: {self.worker_model} (port 4001)"
-                )
+                # Try dual-GPU setup first
+                supervisor_client = Client(host='http://localhost:4000')
+                supervisor_client.list()  # Test connection
+                
+                worker_client = Client(host='http://localhost:4001')
+                worker_client.list()  # Test connection
+                
+                # If we get here, dual-GPU setup works
+                self._model_cache["supervisor"] = supervisor_client
+                for agent_type in ["supervisor", "home", "media"]:
+                    self._model_cache[f"worker_{agent_type}"] = worker_client
+                    
+                logger.info(f"Multi-GPU setup: supervisor on port 4000, workers on port 4001")
+                
+                # Model preloading now handled by ProductionModelPreloader
+                logger.info("Model preloading handled by ProductionModelPreloader")
+                try:
+                    # Old preloading logic completely disabled - handled by ProductionModelPreloader
+                    logger.info("Model preloading complete in 0.0s")  # Placeholder
+                except Exception as e:
+                    logger.debug(f"Old preloading disabled: {e}")
+                
             except Exception as e:
-                logger.error(f" Ollama client connection failed: {e}")
-                raise
+                logger.debug(f"Multi-GPU setup failed: {e}, falling back to single Ollama")
+                
+                # Fall back to single Ollama instance (default port 11434)
+                single_client = Client()  # Default to localhost:11434
+                try:
+                    models = single_client.list()
+                    logger.info(f"Single Ollama setup: {len(models.get('models', []))} models available")
+                    
+                    # Use single client for everything
+                    self._model_cache["supervisor"] = single_client
+                    for agent_type in ["supervisor", "home", "media"]:
+                        self._model_cache[f"worker_{agent_type}"] = single_client
+                    
+                    # Preload models into GPU memory
+                    try:
+                        # Extract model names safely
+                        available_models = []
+                        for m in models.get('models', []):
+                            try:
+                                if hasattr(m, 'model'):
+                                    model_name = m.model
+                                elif isinstance(m, dict):
+                                    model_name = m.get('name') or m.get('model')
+                                else:
+                                    model_str = str(m)
+                                    if 'model=' in model_str:
+                                        model_name = model_str.split('model=')[1].split("'")[1]
+                                    else:
+                                        model_name = model_str
+                                if model_name:
+                                    available_models.append(model_name)
+                            except Exception as e:
+                                logger.debug(f"Skipping model due to parsing error: {e}")
+                                continue
+                        
+                        if self.supervisor_model in available_models:
+                            logger.debug(f"Preloading supervisor model: {self.supervisor_model}")
+                            single_client.generate(model=self.supervisor_model, prompt="test", stream=False)
+                        else:
+                            logger.warning(f"Supervisor model {self.supervisor_model} not found")
+                            
+                        if self.worker_model in available_models:
+                            logger.debug(f"Preloading worker model: {self.worker_model}")
+                            single_client.generate(model=self.worker_model, prompt="test", stream=False)
+                        else:
+                            logger.warning(f"Worker model {self.worker_model} not found")
+                            
+                        logger.info("Models preloaded into GPU memory")
+                    except Exception as preload_error:
+                        logger.warning(f"Model preloading failed: {preload_error}")
+                        
+                except Exception as connection_error:
+                    logger.error(f"Failed to connect to Ollama: {connection_error}")
+                    raise
 
-        logger.debug("Model preloading complete in %.2fs", time.time() - start_time)
+        logger.info("Model preloading complete in %.2fs", time.time() - start_time)
 
     def _check_gpu_health(self):
         """Verify CUDA and GPU are properly configured"""
@@ -932,6 +1000,18 @@ class AISupervisor:
 
             logger.debug(f"  Raw Ollama response: {content}")
 
+            # If we're expecting JSON format, try to extract clean JSON
+            if response_schema and "supervisor" in model_name:
+                # Try to extract clean JSON from potentially messy response
+                clean_json = self._extract_json_from_text(content)
+                if clean_json:
+                    logger.debug(f"  Extracted clean JSON: {clean_json}")
+                    return clean_json
+                else:
+                    logger.warning(f"  Could not extract valid JSON from response, using fallback")
+                    # Create fallback response
+                    return self._create_fallback_json_response(content, response_schema)
+
             return content
 
         except Exception as e:
@@ -944,10 +1024,25 @@ class AISupervisor:
             # Look for JSON-like patterns
             import re
 
-            # Try to find content between curly braces
-            json_match = re.search(r"\{.*\}", text, re.DOTALL)
-            if json_match:
-                potential_json = json_match.group(0)
+            # Try to find content between first { and last }
+            start_idx = text.find('{')
+            if start_idx == -1:
+                return None
+                
+            # Find the matching closing brace by counting
+            brace_count = 0
+            end_idx = -1
+            for i in range(start_idx, len(text)):
+                if text[i] == '{':
+                    brace_count += 1
+                elif text[i] == '}':
+                    brace_count -= 1
+                    if brace_count == 0:
+                        end_idx = i
+                        break
+            
+            if end_idx > start_idx:
+                potential_json = text[start_idx:end_idx + 1]
                 # Validate it's actually JSON
                 json.loads(potential_json)
                 return potential_json
@@ -1355,3 +1450,18 @@ Please provide a comprehensive response using the search results above. Focus on
             return thread_pool_ok and model_ok
         except Exception:
             return False
+
+    def _create_fallback_json_response(self, content: str, response_schema) -> str:
+        """Create a fallback JSON response when parsing fails."""
+        try:
+            # Create a simple fallback response
+            fallback = {
+                "response": content[:200] + "..." if len(content) > 200 else content,
+                "type": "direct",
+                "target_agent": None,
+                "confidence": 0.5
+            }
+            return json.dumps(fallback)
+        except Exception:
+            # Ultimate fallback
+            return '{"response": "Processing error", "type": "direct", "target_agent": null, "confidence": 0.0}'

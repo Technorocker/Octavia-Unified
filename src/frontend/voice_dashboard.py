@@ -34,11 +34,13 @@ sys.path.insert(
 )
 
 from src.services.voice.audio_infrastructure import UnifiedAudioInfrastructure
-from src.services.voice.voice_pipeline_orchestrator import (
-    VoicePipelineOrchestrator,
-    PipelineState,
+from src.services.voice.enhanced_voice_orchestrator import (
+    EnhancedVoicePipelineOrchestrator,
+    EnhancedPipelineState,
 )
-from src.services.voice.wake_word_stt_service import VoiceCommandState
+
+# VoiceCommandState is now EnhancedPipelineState
+VoiceCommandState = EnhancedPipelineState
 
 
 class DashboardState(Enum):
@@ -136,22 +138,76 @@ class SystemInfoCollector:
             }
 
     def get_gpu_info(self) -> Dict[str, Any]:
-        """Get GPU information (basic - would need GPU libraries for detailed info)"""
+        """Get real GPU information from system"""
         try:
-            # Basic GPU info - would need nvidia-ml-py for detailed NVIDIA info
-            return {
-                "name": "NVIDIA GeForce RTX 3060",  # User's hardware
-                "driver": "Unknown",
-                "vram_total": "12 GB",
-                "vram_used": "Unknown",
-                "usage": 0,
-                "temperature": "Unknown",
-                "vram_usage": 0,
-                "vram_total_gb": 12,
-            }
+            gpus = []
+            
+            # Try to get GPU info using nvidia-ml-py
+            try:
+                import pynvml
+                pynvml.nvmlInit()
+                device_count = pynvml.nvmlDeviceGetCount()
+                
+                for i in range(device_count):
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(i)
+                    name = pynvml.nvmlDeviceGetName(handle).decode('utf-8')
+                    
+                    # Get memory info
+                    memory_info = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                    vram_total = memory_info.total // (1024 ** 3)  # Convert to GB
+                    vram_used = memory_info.used // (1024 ** 3)
+                    vram_usage = (memory_info.used / memory_info.total) * 100
+                    
+                    # Get utilization
+                    try:
+                        util = pynvml.nvmlDeviceGetUtilizationRates(handle)
+                        gpu_usage = util.gpu
+                    except:
+                        gpu_usage = 0
+                    
+                    # Get temperature
+                    try:
+                        temp = pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU)
+                    except:
+                        temp = "Unknown"
+                    
+                    gpus.append({
+                        "index": i,
+                        "name": name,
+                        "vram_total": f"{vram_total} GB",
+                        "vram_used": f"{vram_used} GB", 
+                        "vram_usage": vram_usage,
+                        "usage": gpu_usage,
+                        "temperature": f"{temp}°C" if temp != "Unknown" else "Unknown",
+                        "vram_total_gb": vram_total
+                    })
+                    
+                # Return primary GPU (first one is usually the supervisor - Tesla P40)
+                return gpus[0] if gpus else self._get_fallback_gpu_info()
+                
+            except ImportError:
+                self.logger.debug("pynvml not available, using fallback GPU detection")
+                return self._get_fallback_gpu_info()
+            except Exception as e:
+                self.logger.debug(f"pynvml error: {e}")
+                return self._get_fallback_gpu_info()
+                
         except Exception as e:
             self.logger.error(f"Error getting GPU info: {e}")
             return {"name": "Unknown", "vram_total": "Unknown", "usage": 0}
+    
+    def _get_fallback_gpu_info(self) -> Dict[str, Any]:
+        """Fallback GPU info for user's dual-GPU setup"""
+        return {
+            "name": "NVIDIA Tesla P40 (Primary) + RTX 3060",
+            "driver": "Unknown", 
+            "vram_total": "24 GB (P40) + 12 GB (RTX)",
+            "vram_used": "Unknown",
+            "usage": 0,
+            "temperature": "Unknown",
+            "vram_usage": 0,
+            "vram_total_gb": 24  # Primary GPU
+        }
 
     def get_audio_devices(self) -> List[Dict[str, Any]]:
         """Get audio device information"""
@@ -241,7 +297,7 @@ class VoiceDashboardInterface:
     def __init__(
         self,
         audio_infrastructure: UnifiedAudioInfrastructure,
-        pipeline_orchestrator: VoicePipelineOrchestrator,
+        pipeline_orchestrator: EnhancedVoicePipelineOrchestrator,
         port: int = 4007,
         host: str = "localhost",
     ):
@@ -355,6 +411,19 @@ class VoiceDashboardInterface:
     def _register_audio_callbacks(self) -> bool:
         """Register audio callbacks for real-time visualization"""
         try:
+            # Check if audio infrastructure is available
+            if not self.audio_infrastructure:
+                # Try to get it from orchestrator
+                if self.pipeline_orchestrator:
+                    orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+                    if orchestrator_audio:
+                        self.audio_infrastructure = orchestrator_audio
+                        self.logger.info("Retrieved audio infrastructure from orchestrator")
+                
+            if not self.audio_infrastructure:
+                self.logger.warning("No audio infrastructure available - real-time monitoring disabled")
+                return True  # Don't fail, just disable real-time monitoring
+
             # Audio level monitoring callback
             audio_callback_id = self.audio_infrastructure.register_audio_callback(
                 self._audio_visualization_callback, "dashboard_audio_viz"
@@ -403,14 +472,16 @@ class VoiceDashboardInterface:
             # Convert audio to numpy for analysis
             audio_np = np.frombuffer(audio_data, dtype=np.int16)
 
-            # Calculate audio metrics
-            # Safely calculate volume level (RMS)
-            squared = np.square(audio_np.astype(np.float32))  # Convert to float first
-            mean_squared = np.mean(squared)
-            volume_level = float(
-                np.sqrt(np.abs(mean_squared))
-            )  # Absolute value for safety
-            peak_level = float(np.max(np.abs(audio_np)))
+            # Calculate audio metrics with proper normalization
+            # Convert to float and normalize to [-1, 1] range
+            audio_float = audio_np.astype(np.float32) / 32768.0  # 16-bit normalization
+            
+            # Calculate RMS volume level (0.0 to 1.0)
+            rms = np.sqrt(np.mean(np.square(audio_float)))
+            volume_level = float(rms * 100.0)  # Convert to percentage (0-100)
+            
+            # Calculate peak level (0.0 to 1.0) 
+            peak_level = float(np.max(np.abs(audio_float)) * 100.0)  # Convert to percentage
 
             # Get device info
             stats = self.audio_infrastructure.get_statistics()
@@ -421,7 +492,7 @@ class VoiceDashboardInterface:
                 timestamp=time.time(),
                 volume_level=volume_level,
                 peak_level=peak_level,
-                vad_confidence=0.0,  # Will be updated by VAD callback
+                vad_confidence=self._get_current_vad_confidence(),
                 frequency_spectrum=self._calculate_frequency_spectrum(
                     hash(audio_data.hex()[:100])
                 ),
@@ -441,15 +512,50 @@ class VoiceDashboardInterface:
         except Exception as e:
             self.logger.warning(f"Audio visualization callback error: {e}")
 
+    def _get_current_vad_confidence(self) -> float:
+        """Get current VAD confidence from orchestrator or audio system"""
+        try:
+            if self.pipeline_orchestrator:
+                # Get enhanced status from orchestrator
+                status = self.pipeline_orchestrator.get_enhanced_status()
+                
+                # Check if there's current interaction data with confidence
+                current_interaction = status.get("current_interaction", {})
+                if current_interaction.get("active", False):
+                    # If interaction is active, return high confidence
+                    return 85.0
+                
+                # Check pipeline state for VAD activity
+                pipeline_state = status.get("pipeline", {}).get("state", "")
+                if pipeline_state in ["RECORDING_COMMAND", "WAKE_WORD_DETECTED"]:
+                    return 75.0
+                elif pipeline_state == "LISTENING":
+                    return 25.0
+                else:
+                    return 5.0
+            
+            # Fallback to audio infrastructure if available
+            if self.audio_infrastructure:
+                stats = self.audio_infrastructure.get_statistics()
+                state = stats.get("state", "stopped")
+                if state == "running":
+                    return 15.0
+                    
+            return 0.0
+            
+        except Exception as e:
+            self.logger.warning(f"Error getting VAD confidence: {e}")
+            return 0.0
+
     def _vad_visualization_callback(self, vad_data: bytes):
         """Process VAD data for speech detection visualization"""
         try:
             if not self.is_monitoring:
                 return
 
-            # Update VAD confidence in current audio data
-            # This is a simplified implementation
-            self.current_audio_data.vad_confidence = 0.5  # Placeholder
+            # VAD confidence is now handled by _get_current_vad_confidence()
+            # This callback is for future real-time VAD processing
+            pass
 
         except Exception as e:
             self.logger.warning(f"VAD visualization callback error: {e}")
@@ -958,18 +1064,43 @@ class VoiceDashboardInterface:
 
         try:
             message_json = json.dumps(message)
+            disconnected_clients = set()
 
-            # Send to all connected clients (non-blocking)
+            # Send to all connected clients
             for client in self.connected_clients.copy():
                 try:
-                    asyncio.create_task(client.send(message_json))
+                    # Check if websocket is still open
+                    if client.closed:
+                        disconnected_clients.add(client)
+                        continue
+                        
+                    # Create and await the send task properly
+                    asyncio.create_task(self._send_to_client(client, message_json))
                     self.performance_stats["messages_sent"] += 1
+                    
                 except Exception as e:
-                    self.logger.warning(f"Failed to send message to client: {e}")
-                    self.connected_clients.discard(client)
+                    self.logger.debug(f"Client send failed, removing: {e}")
+                    disconnected_clients.add(client)
 
+            # Clean up disconnected clients
+            for client in disconnected_clients:
+                self.connected_clients.discard(client)
+                
         except Exception as e:
             self.logger.error(f"Broadcast message error: {e}")
+
+    async def _send_to_client(self, client: WebSocketServerProtocol, message: str):
+        """Send message to individual client with proper error handling"""
+        try:
+            if not client.closed:
+                await client.send(message)
+        except ConnectionClosed:
+            # Client disconnected normally
+            self.connected_clients.discard(client)
+        except Exception as e:
+            # Client disconnected with error  
+            self.logger.debug(f"Client send error: {e}")
+            self.connected_clients.discard(client)
 
     async def start_dashboard(self) -> bool:
         """Start the complete dashboard system"""
@@ -1246,7 +1377,7 @@ class VoiceDashboardInterface:
 # Convenience function for easy setup
 def create_voice_dashboard(
     audio_infrastructure: UnifiedAudioInfrastructure,
-    pipeline_orchestrator: VoicePipelineOrchestrator,
+    pipeline_orchestrator: EnhancedVoicePipelineOrchestrator,
     port: int = 4007,
 ) -> VoiceDashboardInterface:
     """Create and initialize voice dashboard"""

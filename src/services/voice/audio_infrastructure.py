@@ -582,13 +582,13 @@ class UnifiedAudioInfrastructure:
     def _distribute_audio_callbacks(self, data: bytes):
         """Distribute audio data to all registered audio callbacks"""
         with self.callback_lock:
-            # DEBUG: Log callback distribution every 100 calls
-            if self.stats["callbacks_executed"] % 100 == 0:
-                self.logger.info(
-                    f"DEBUG: Distributing audio to {len(self.audio_callbacks)} callbacks"
+            # DEBUG: Log callback distribution every 1000 calls at debug level
+            if self.stats["callbacks_executed"] % 1000 == 0:
+                self.logger.debug(
+                    f"Distributing audio to {len(self.audio_callbacks)} callbacks"
                 )
                 for cb in self.audio_callbacks:
-                    self.logger.info(f"DEBUG: Callback {cb['id']} registered")
+                    self.logger.debug(f"Callback {cb['id']} active")
 
             callbacks_to_remove = []
 

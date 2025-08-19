@@ -351,7 +351,9 @@ class RealTimeBeamformingVisualizer:
         try:
             # Add to queue for processing
             if not self.audio_queue.full():
-                self.audio_queue.put_nowait(indata.copy())
+                # Convert buffer to numpy array properly
+                audio_data = np.array(indata, copy=True)
+                self.audio_queue.put_nowait(audio_data)
         except queue.Full:
             pass  # Drop frames if queue is full
     

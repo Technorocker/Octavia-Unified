@@ -25,6 +25,7 @@ except ImportError:
 
 from ..base.base_agent import BaseAgent
 from ...tools.base.base_tool import ToolResult
+from ...tools.registry.tool_registry import ToolRegistry
 
 
 @dataclass
@@ -98,12 +99,14 @@ class SmartHomeEntertainmentAgent(BaseAgent):
         self.config = self._load_configuration()
 
         # Room configurations
+
         self.rooms: Dict[str, RoomConfig] = self._parse_room_configs()
 
         # Active sessions tracking
         self.active_sessions: Dict[str, MediaSession] = {}
 
         # HA and Plex connections
+        self.ha_tool = None
         self.ha_headers = (
             {
                 "Authorization": f"Bearer {self.ha_token}",
@@ -125,6 +128,21 @@ class SmartHomeEntertainmentAgent(BaseAgent):
 
         # Warn about missing configuration
         self._validate_configuration()
+
+    async def initialize(self):
+        """Initialize agent and get required tools"""
+        self.ha_tool = await ToolRegistry.get_tool("home_assistant")
+        if not self.ha_tool:
+            self.logger.error("Home Assistant tool not available!")
+            return False
+
+        # Test connection
+        test_result = await self.ha_tool.execute("get_states", entity_id="sun.sun")
+        if not test_result.success:
+            self.logger.error("Home Assistant connection test failed")
+            return False
+
+        return True
 
     def _load_configuration(self) -> Dict[str, Any]:
         """Load smart home configuration"""
@@ -293,6 +311,24 @@ class SmartHomeEntertainmentAgent(BaseAgent):
         """Determine if this agent can handle the given intent"""
         intent_lower = intent.lower()
 
+        # CRITICAL: Reject general information/location questions immediately
+        general_info_patterns = [
+            r"where is \w+",
+            r"what is \w+",
+            r"who is \w+", 
+            r"when is \w+",
+            r"how to \w+",
+            r"define \w+",
+            r"explain \w+",
+            r"tell me about \w+",
+        ]
+        
+        import re
+        for pattern in general_info_patterns:
+            if re.search(pattern, intent_lower):
+                self.logger.debug(f"Rejecting general info query: {intent}")
+                return 0.0  # Absolutely cannot handle general information
+
         # Entertainment keywords (highest priority)
         entertainment_keywords = [
             "play",
@@ -369,30 +405,31 @@ class SmartHomeEntertainmentAgent(BaseAgent):
                 confidence = max(confidence, 0.85)
                 break
 
-        # Boost confidence if room mentioned
-        for keyword in room_keywords:
-            if keyword in intent_lower:
-                confidence = min(1.0, confidence + 0.1)
-                break
+        # Boost confidence if room mentioned AND we already have some base confidence
+        if confidence > 0:
+            for keyword in room_keywords:
+                if keyword in intent_lower:
+                    confidence = min(1.0, confidence + 0.1)
+                    break
 
-        # Pattern matching for complex intents
-        patterns = [
-            r"(play|watch|put on).*(in|on).*(room|tv)",
-            r"turn (on|off).*(light|switch)",
-            r"set.*temperature.*to",
-            r"dim.*light",
-            r"pause.*everywhere",
-            r"movie mode",
-            r"bedtime",
-        ]
+        # Pattern matching for complex intents (only if no base confidence yet)
+        if confidence == 0:
+            patterns = [
+                r"(play|watch|put on).*(in|on).*(room|tv)",
+                r"turn (on|off).*(light|switch)",
+                r"set.*temperature.*to",
+                r"dim.*light",
+                r"pause.*everywhere",
+                r"movie mode",
+                r"bedtime",
+            ]
 
-        import re
+            for pattern in patterns:
+                if re.search(pattern, intent_lower):
+                    confidence = max(confidence, 0.85)
+                    break
 
-        for pattern in patterns:
-            if re.search(pattern, intent_lower):
-                confidence = max(confidence, 0.85)
-                break
-
+        self.logger.debug(f"Smart home agent confidence for '{intent}': {confidence}")
         return confidence
 
     async def execute_intent(
@@ -1189,39 +1226,39 @@ class SmartHomeEntertainmentAgent(BaseAgent):
     def get_configuration_help(self) -> str:
         """Return configuration help text"""
         return """
-SMART HOME ENTERTAINMENT AGENT CONFIGURATION
+    SMART HOME ENTERTAINMENT AGENT CONFIGURATION
 
-1. Home Assistant Setup:
-   HOME_ASSISTANT_URL=http://your-ha-server:8123
-   HOME_ASSISTANT_TOKEN=your_long_lived_access_token
+    1. Home Assistant Setup:
+    HOME_ASSISTANT_URL=http://your-ha-server:8123
+    HOME_ASSISTANT_TOKEN=your_long_lived_access_token
 
-2. Plex Setup:
-   pip install plexapi
-   PLEX_SERVER_URL=http://your-plex-server:32400
-   PLEX_TOKEN=your_plex_token
+    2. Plex Setup:
+    pip install plexapi
+    PLEX_SERVER_URL=http://your-plex-server:32400
+    PLEX_TOKEN=your_plex_token
 
-3. Configuration File:
-   Edit smart_home_config.json to define:
-   - Rooms and their devices
-   - Plex clients for each room
-   - Automation preferences
-   - Scene configurations
+    3. Configuration File:
+    Edit smart_home_config.json to define:
+    - Rooms and their devices
+    - Plex clients for each room
+    - Automation preferences
+    - Scene configurations
 
-4. Capabilities:
-   - Entertainment: Play/pause/stop media, volume control
-   - Lighting: Turn on/off/dim lights by room or globally
-   - Climate: Control temperature, AC, heating
-   - Scenes: Movie mode, bedtime routine, etc.
-   - Information: Status queries, what's playing
+    4. Capabilities:
+    - Entertainment: Play/pause/stop media, volume control
+    - Lighting: Turn on/off/dim lights by room or globally
+    - Climate: Control temperature, AC, heating
+    - Scenes: Movie mode, bedtime routine, etc.
+    - Information: Status queries, what's playing
 
-Example Commands:
-- "Play Guardians of the Galaxy in living room"
-- "Turn on bedroom lights"
-- "Set temperature to 72 degrees"
-- "Pause everything"
-- "Dim living room lights to 30%"
-- "Movie mode"
-"""
+    Example Commands:
+    - "Play Guardians of the Galaxy in living room"
+    - "Turn on bedroom lights"
+    - "Set temperature to 72 degrees"
+    - "Pause everything"
+    - "Dim living room lights to 30%"
+    - "Movie mode"
+    """
 
 
 # Factory function for auto-loading

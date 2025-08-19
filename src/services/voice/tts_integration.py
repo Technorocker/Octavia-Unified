@@ -9,8 +9,13 @@ import os
 import logging
 import io
 import wave
+import warnings
 from typing import Optional, Dict, Any, List, TYPE_CHECKING
 from pathlib import Path
+
+# Suppress PyTorch warnings for cleaner logs
+warnings.filterwarnings("ignore", message=".*torch.nn.utils.weight_norm.*")
+warnings.filterwarnings("ignore", message=".*dropout.*num_layers.*")
 
 from .tts_engine import StyleTTS2Engine, StyleTTS2Config
 
