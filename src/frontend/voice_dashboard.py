@@ -23,6 +23,7 @@ from websockets.exceptions import ConnectionClosed
 import http.server
 import socketserver
 from urllib.parse import urlparse, parse_qs
+from src.core.config_utils import get_confidence_threshold
 import os
 import sys
 from jinja2 import Environment, FileSystemLoader
@@ -141,72 +142,79 @@ class SystemInfoCollector:
         """Get real GPU information from system"""
         try:
             gpus = []
-            
+
             # Try to get GPU info using nvidia-ml-py
             try:
                 import pynvml
+
                 pynvml.nvmlInit()
                 device_count = pynvml.nvmlDeviceGetCount()
-                
+
                 for i in range(device_count):
                     handle = pynvml.nvmlDeviceGetHandleByIndex(i)
-                    name = pynvml.nvmlDeviceGetName(handle).decode('utf-8')
-                    
+                    name = pynvml.nvmlDeviceGetName(handle).decode("utf-8")
+
                     # Get memory info
                     memory_info = pynvml.nvmlDeviceGetMemoryInfo(handle)
-                    vram_total = memory_info.total // (1024 ** 3)  # Convert to GB
-                    vram_used = memory_info.used // (1024 ** 3)
+                    vram_total = memory_info.total // (1024**3)  # Convert to GB
+                    vram_used = memory_info.used // (1024**3)
                     vram_usage = (memory_info.used / memory_info.total) * 100
-                    
+
                     # Get utilization
                     try:
                         util = pynvml.nvmlDeviceGetUtilizationRates(handle)
                         gpu_usage = util.gpu
                     except:
                         gpu_usage = 0
-                    
+
                     # Get temperature
                     try:
-                        temp = pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU)
+                        temp = pynvml.nvmlDeviceGetTemperature(
+                            handle, pynvml.NVML_TEMPERATURE_GPU
+                        )
                     except:
                         temp = "Unknown"
-                    
-                    gpus.append({
-                        "index": i,
-                        "name": name,
-                        "vram_total": f"{vram_total} GB",
-                        "vram_used": f"{vram_used} GB", 
-                        "vram_usage": vram_usage,
-                        "usage": gpu_usage,
-                        "temperature": f"{temp}°C" if temp != "Unknown" else "Unknown",
-                        "vram_total_gb": vram_total
-                    })
-                    
+
+                    gpus.append(
+                        {
+                            "index": i,
+                            "name": name,
+                            "vram_total": f"{vram_total} GB",
+                            "vram_used": f"{vram_used} GB",
+                            "vram_usage": vram_usage,
+                            "usage": gpu_usage,
+                            "temperature": (
+                                f"{temp}°C" if temp != "Unknown" else "Unknown"
+                            ),
+                            "vram_total_gb": vram_total,
+                        }
+                    )
+
                 # Return primary GPU (first one is usually the supervisor - Tesla P40)
                 return gpus[0] if gpus else self._get_fallback_gpu_info()
-                
+
             except ImportError:
                 self.logger.debug("pynvml not available, using fallback GPU detection")
                 return self._get_fallback_gpu_info()
             except Exception as e:
                 self.logger.debug(f"pynvml error: {e}")
                 return self._get_fallback_gpu_info()
-                
+
         except Exception as e:
             self.logger.error(f"Error getting GPU info: {e}")
             return {"name": "Unknown", "vram_total": "Unknown", "usage": 0}
-    
+
     def _get_fallback_gpu_info(self) -> Dict[str, Any]:
         """Fallback GPU info for user's dual-GPU setup"""
         return {
             "name": "NVIDIA Tesla P40 (Primary) + RTX 3060",
-            "driver": "Unknown", 
+            "driver": "Unknown",
             "vram_total": "24 GB (P40) + 12 GB (RTX)",
             "vram_used": "Unknown",
             "usage": 0,
             "temperature": "Unknown",
             "vram_usage": 0,
-            "vram_total_gb": 24  # Primary GPU
+            "vram_total_gb": 24,  # Primary GPU
         }
 
     def get_audio_devices(self) -> List[Dict[str, Any]]:
@@ -415,13 +423,19 @@ class VoiceDashboardInterface:
             if not self.audio_infrastructure:
                 # Try to get it from orchestrator
                 if self.pipeline_orchestrator:
-                    orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+                    orchestrator_audio = getattr(
+                        self.pipeline_orchestrator, "audio_infrastructure", None
+                    )
                     if orchestrator_audio:
                         self.audio_infrastructure = orchestrator_audio
-                        self.logger.info("Retrieved audio infrastructure from orchestrator")
-                
+                        self.logger.info(
+                            "Retrieved audio infrastructure from orchestrator"
+                        )
+
             if not self.audio_infrastructure:
-                self.logger.warning("No audio infrastructure available - real-time monitoring disabled")
+                self.logger.warning(
+                    "No audio infrastructure available - real-time monitoring disabled"
+                )
                 return True  # Don't fail, just disable real-time monitoring
 
             # Audio level monitoring callback
@@ -475,13 +489,15 @@ class VoiceDashboardInterface:
             # Calculate audio metrics with proper normalization
             # Convert to float and normalize to [-1, 1] range
             audio_float = audio_np.astype(np.float32) / 32768.0  # 16-bit normalization
-            
+
             # Calculate RMS volume level (0.0 to 1.0)
             rms = np.sqrt(np.mean(np.square(audio_float)))
             volume_level = float(rms * 100.0)  # Convert to percentage (0-100)
-            
-            # Calculate peak level (0.0 to 1.0) 
-            peak_level = float(np.max(np.abs(audio_float)) * 100.0)  # Convert to percentage
+
+            # Calculate peak level (0.0 to 1.0)
+            peak_level = float(
+                np.max(np.abs(audio_float)) * 100.0
+            )  # Convert to percentage
 
             # Get device info
             stats = self.audio_infrastructure.get_statistics()
@@ -518,13 +534,13 @@ class VoiceDashboardInterface:
             if self.pipeline_orchestrator:
                 # Get enhanced status from orchestrator
                 status = self.pipeline_orchestrator.get_enhanced_status()
-                
+
                 # Check if there's current interaction data with confidence
                 current_interaction = status.get("current_interaction", {})
                 if current_interaction.get("active", False):
                     # If interaction is active, return high confidence
                     return 85.0
-                
+
                 # Check pipeline state for VAD activity
                 pipeline_state = status.get("pipeline", {}).get("state", "")
                 if pipeline_state in ["RECORDING_COMMAND", "WAKE_WORD_DETECTED"]:
@@ -533,16 +549,16 @@ class VoiceDashboardInterface:
                     return 25.0
                 else:
                     return 5.0
-            
+
             # Fallback to audio infrastructure if available
             if self.audio_infrastructure:
                 stats = self.audio_infrastructure.get_statistics()
                 state = stats.get("state", "stopped")
                 if state == "running":
                     return 15.0
-                    
+
             return 0.0
-            
+
         except Exception as e:
             self.logger.warning(f"Error getting VAD confidence: {e}")
             return 0.0
@@ -918,24 +934,26 @@ class VoiceDashboardInterface:
         """Test wake word detection manually"""
         try:
             self.logger.info("Manual wake word test triggered")
-            
+
             # Get actual wake word system status
             success = False
             message = "Wake word system not available"
-            
+
             if self.pipeline_orchestrator:
                 try:
                     # Get wake word service status
                     pipeline_status = self.pipeline_orchestrator.get_status()
                     wake_word_status = pipeline_status.get("wake_word_stt_service", {})
-                    
+
                     if wake_word_status.get("active", False):
                         success = True
                         message = f"Wake word system is active. Listening for: {wake_word_status.get('wake_words', [])}"
-                        self.logger.info(f"Wake word test: System active, confidence threshold: {wake_word_status.get('configuration', {}).get('wake_word_confidence', 'unknown')}")
+                        self.logger.info(
+                            f"Wake word test: System active, confidence threshold: {wake_word_status.get('configuration', {}).get('wake_word_confidence', 'unknown')}"
+                        )
                     else:
                         message = "Wake word system is not active"
-                        
+
                 except Exception as e:
                     message = f"Error checking wake word status: {str(e)}"
                     self.logger.error(f"Wake word test error: {e}")
@@ -1073,11 +1091,11 @@ class VoiceDashboardInterface:
                     if client.closed:
                         disconnected_clients.add(client)
                         continue
-                        
+
                     # Create and await the send task properly
                     asyncio.create_task(self._send_to_client(client, message_json))
                     self.performance_stats["messages_sent"] += 1
-                    
+
                 except Exception as e:
                     self.logger.debug(f"Client send failed, removing: {e}")
                     disconnected_clients.add(client)
@@ -1085,7 +1103,7 @@ class VoiceDashboardInterface:
             # Clean up disconnected clients
             for client in disconnected_clients:
                 self.connected_clients.discard(client)
-                
+
         except Exception as e:
             self.logger.error(f"Broadcast message error: {e}")
 
@@ -1098,7 +1116,7 @@ class VoiceDashboardInterface:
             # Client disconnected normally
             self.connected_clients.discard(client)
         except Exception as e:
-            # Client disconnected with error  
+            # Client disconnected with error
             self.logger.debug(f"Client send error: {e}")
             self.connected_clients.discard(client)
 
@@ -1293,8 +1311,8 @@ class VoiceDashboardInterface:
             return {
                 "sample_rate": 16000,
                 "chunk_size": 480,
-                "wake_words": ["octavia", "hey octavia", "computer"],
-                "wake_word_confidence": 0.75,
+                "wake_words": ["octavia"],
+                "wake_word_confidence": get_confidence_threshold(),
                 "wake_word_timeout": 5.0,
                 "stt_model": "large-v3-turbo",
                 "max_recording_duration": 15.0,

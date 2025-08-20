@@ -15,10 +15,10 @@ import sounddevice as sd
 
 # Setup logging
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger("WakeWordTest")
+
 
 class SimpleWakeWordListener:
     """Fast, reliable wake word detection for triggering STT server"""
@@ -60,7 +60,7 @@ class SimpleWakeWordListener:
         """Load the VOSK model"""
         possible_paths = [
             "models/vosk/vosk-model-en-us-0.22",
-            "models/vosk/vosk-model-en-us-0.22-lgraph", 
+            "models/vosk/vosk-model-en-us-0.22-lgraph",
             "models/vosk/vosk-model-small-en-us-0.15",
         ]
 
@@ -220,7 +220,9 @@ class SimpleWakeWordListener:
 
                     if text:
                         timestamp = time.strftime("%H:%M:%S")
-                        logger.info(f"[{timestamp}] SPEECH: '{text}' (confidence: {confidence:.2f})")
+                        logger.info(
+                            f"[{timestamp}] SPEECH: '{text}' (confidence: {confidence:.2f})"
+                        )
                         self._process_text(text)
 
             except Exception as e:
@@ -363,12 +365,12 @@ class WakeWordTester:
 
             # Create listener
             self.listener = SimpleWakeWordListener(
-                wake_words=["octavia", "hey octavia", "computer"],
+                wake_words=["octavia"],
                 on_wake_word=self.handle_wake_word,
                 on_command_ready=self.handle_command_ready,
                 on_timeout=self.handle_timeout,
                 interrupt_words=["stop", "cancel"],
-                timeout_seconds=5.0
+                timeout_seconds=5.0,
             )
 
             print("Starting wake word detection...")
@@ -383,13 +385,15 @@ class WakeWordTester:
 
                 while True:
                     time.sleep(1)
-                    
+
                     current_time = time.time()
                     if current_time - last_status >= 30:
                         elapsed = current_time - start_time
                         print(f"\nStatus after {elapsed:.0f}s:")
                         print(f"  Wake word detections: {self.detection_count}")
-                        print(f"  Listening for command: {self.listener.is_listening_for_command()}")
+                        print(
+                            f"  Listening for command: {self.listener.is_listening_for_command()}"
+                        )
                         print(f"  Paused for STT: {self.listener.is_paused_for_stt()}")
                         print("  Listening...")
                         last_status = current_time
@@ -405,6 +409,7 @@ class WakeWordTester:
         except Exception as e:
             print(f"Test failed: {e}")
             import traceback
+
             traceback.print_exc()
             return False
 
@@ -420,13 +425,13 @@ def main():
     """Run the test"""
     tester = WakeWordTester()
     success = tester.run_test()
-    
+
     if success:
         print("Wake word test completed successfully")
     else:
         print("Wake word test failed")
         return 1
-        
+
     return 0
 
 

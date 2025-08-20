@@ -26,7 +26,7 @@ def check_model_sizes():
                 else:
                     model_name = str(model)
 
-                status = "  FITS" if size_gb < 22.0 else "❌ TOO BIG"
+                status = "  FITS" if size_gb < 22.0 else "TOO BIG"
                 print(f"{model_name:40} {size_gb:6.1f}GB  {status}")
 
                 if size_gb < 22.0:

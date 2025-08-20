@@ -20,8 +20,8 @@ from dataclasses import dataclass
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from kinect_beamformer_prototype import SimpleKinectBeamformer
-from enhanced_confidence_scoring import EnhancedConfidenceScorer, ConfidenceMetrics
+from .kinect_beamformer_prototype import SimpleKinectBeamformer
+from src.services.ai.confidence.enhanced_confidence_scoring import EnhancedConfidenceScorer, ConfidenceMetrics
 
 if TYPE_CHECKING:
     from src.services.voice.audio_infrastructure import UnifiedAudioInfrastructure

@@ -9,17 +9,17 @@ import asyncio
 import logging
 import time
 import threading
-import json
+import traceback
 import os
 from typing import Optional, Dict, Any, Callable, List
 from dataclasses import dataclass, asdict
 from enum import Enum
 import numpy as np
 import sounddevice as sd
+from src.core.config_utils import get_confidence_threshold
 
 # Import our enhanced components
 from src.services.voice.audio_infrastructure import (
-    UnifiedAudioInfrastructure,
     create_audio_infrastructure,
 )
 from src.services.voice.wakeword_integration import SimpleWakeWordIntegration
@@ -31,9 +31,16 @@ from src.services.ai.ai_engine import create_ai_engine, AIEngine
 
 # Import our new enhancements
 try:
-    from enhanced_confidence_scoring import EnhancedConfidenceScorer, ConfidenceMetrics
-    from kinect_beamforming_integration import KinectAudioProcessor, BeamformingConfig
-    from room_optimized_beamforming import create_room_optimized_beamforming_config
+    from src.services.ai.confidence.enhanced_confidence_scoring import (
+        EnhancedConfidenceScorer,
+    )
+    from src.hardware.kinect.kinect_beamforming_integration import (
+        KinectAudioProcessor,
+        BeamformingConfig,
+    )
+    from src.hardware.kinect.room_optimized_beamforming import (
+        create_room_optimized_beamforming_config,
+    )
 
     ENHANCED_FEATURES_AVAILABLE = True
 except ImportError as e:
@@ -118,13 +125,14 @@ class EnhancedVoicePipelineOrchestrator:
         ] = None,
     ):
         self.logger = logging.getLogger(__name__)
+        self.event_loop = asyncio.get_event_loop()
 
         # Core components
         self.ai_engine = ai_engine
         self.config = config or self._create_default_config()
         self.on_interaction_complete = on_interaction_complete
         self.on_state_change = on_state_change
-        
+
         # Conversation state for continuations
         self.last_ai_response = None
         self.last_query = None
@@ -143,7 +151,7 @@ class EnhancedVoicePipelineOrchestrator:
         self.wake_word_service = None
         self.stt_service = None
         self.tts_service = None
-        
+
         # Notification sound for wake word acknowledgment
         self.notification_sound_path = "sounds/wake_acknowledged.wav"
 
@@ -183,6 +191,12 @@ class EnhancedVoicePipelineOrchestrator:
 
         self.logger.info("Enhanced Voice Pipeline Orchestrator initialized")
 
+    @staticmethod
+    async def run_sync(func: Callable[..., Any], *args, **kwargs) -> Any:
+        """Run a synchronous function inside the async event loop without blocking."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
     def _create_default_config(self) -> EnhancedPipelineConfig:
         """Create default enhanced configuration"""
 
@@ -195,8 +209,8 @@ class EnhancedVoicePipelineOrchestrator:
                 self.logger.warning(f"Could not load room optimization: {e}")
 
         return EnhancedPipelineConfig(
-            wake_words=["octavia", "computer"],
-            confidence_threshold=0.3,  # Much lower to match simple system
+            wake_words=["octavia"],
+            confidence_threshold=get_confidence_threshold(),  # Use centralized config
             room_layout={
                 "tv_position": "wall_mounted_100_inch",
                 "kinect_position": "below_tv_centered",
@@ -235,7 +249,7 @@ class EnhancedVoicePipelineOrchestrator:
 
             # Check if AI Engine is ready for voice processing
             if self.ai_engine:
-                health_status = self.ai_engine.get_health_status()
+                health_status = await self.run_sync(self.ai_engine.get_health_status)
                 if health_status.get("ready", False):
                     model_name = health_status["config"]["supervisor_model"]
                     self.logger.info(f"AI Engine ready with model: {model_name}")
@@ -273,7 +287,7 @@ class EnhancedVoicePipelineOrchestrator:
                     )
                 else:
                     self.logger.warning(
-                        f"⚠️ Voice models not ready: only {models_ready}/{len(voice_models)} available"
+                        f"WARNING: Voice models not ready: only {models_ready}/{len(voice_models)} available"
                     )
 
                 return self.voice_models_ready
@@ -336,7 +350,7 @@ class EnhancedVoicePipelineOrchestrator:
             # Create audio infrastructure with config values
             self.audio_infrastructure = create_audio_infrastructure(
                 sample_rate=16000,
-                channels=1,  # Output will be beamformed to single channel  
+                channels=1,  # Output will be beamformed to single channel
                 chunk_size=4000,  # Match simple system for faster wake word detection
                 vad_chunk_size=960,
                 buffer_duration=30.0,  # Larger buffer for high-end hardware
@@ -396,13 +410,14 @@ class EnhancedVoicePipelineOrchestrator:
             )
 
             # Start wake word service
-            if not self.wake_word_service.start():
+            if not await self.run_sync(self.wake_word_service.start):
                 self.logger.error("Failed to start wake word service")
                 return False
 
             # Register with audio infrastructure
-            if not self.wake_word_service.register_with_audio_infrastructure(
-                self.audio_infrastructure
+            if not await self.run_sync(
+                self.wake_word_service.register_with_audio_infrastructure,
+                self.audio_infrastructure,
             ):
                 self.logger.warning(
                     "Wake word service audio infrastructure registration failed"
@@ -427,8 +442,9 @@ class EnhancedVoicePipelineOrchestrator:
                 return False
 
             # Register with audio infrastructure
-            if not self.stt_service.register_with_audio_infrastructure(
-                self.audio_infrastructure
+            if not await self.run_sync(
+                self.stt_service.register_with_audio_infrastructure,
+                self.audio_infrastructure,
             ):
                 self.logger.warning(
                     "STT service audio infrastructure registration failed"
@@ -451,14 +467,15 @@ class EnhancedVoicePipelineOrchestrator:
                 speaker_file=speaker_file,
             )
 
-            if not self.tts_service.initialize(speaker_file):
+            if not await self.run_sync(self.tts_service.initialize, speaker_file):
                 self.logger.warning(
                     "StyleTTS2 initialization failed, will use fallback"
                 )
 
             # Register with audio infrastructure
-            if not self.tts_service.register_with_audio_infrastructure(
-                self.audio_infrastructure
+            if not await self.run_sync(
+                self.tts_service.register_with_audio_infrastructure,
+                self.audio_infrastructure,
             ):
                 self.logger.warning(
                     "TTS service audio infrastructure registration failed"
@@ -478,15 +495,15 @@ class EnhancedVoicePipelineOrchestrator:
             # and callback-based interaction handling
 
             # If beamforming is available, integrate it
-            if self.kinect_beamformer:
-                if self.kinect_beamformer.register_with_audio_infrastructure(
-                    self.audio_infrastructure
-                ):
-                    self.logger.info(
-                        "Kinect beamformer integrated with audio infrastructure"
-                    )
-                else:
-                    self.logger.warning("Kinect beamformer integration failed")
+            if await self.run_sync(
+                self.kinect_beamformer.register_with_audio_infrastructure,
+                self.audio_infrastructure,
+            ):
+                self.logger.info(
+                    "Kinect beamformer integrated with audio infrastructure"
+                )
+            else:
+                self.logger.warning("Kinect beamformer integration failed")
 
             return True
 
@@ -508,12 +525,14 @@ class EnhancedVoicePipelineOrchestrator:
                 "beamforming_calibration_time"
             ]
 
-            if self.kinect_beamformer.start_enhanced_audio_capture():
+            if await self.run_sync(self.kinect_beamformer.start_enhanced_audio_capture):
                 # Let it run for calibration period
                 await asyncio.sleep(calibration_time)
 
                 # Get calibration results
-                stats = self.kinect_beamformer.get_enhanced_statistics()
+                stats = await self.run_sync(
+                    self.kinect_beamformer.get_enhanced_statistics
+                )
                 beamforming_stats = stats.get("beamforming", {})
 
                 if (
@@ -547,7 +566,7 @@ class EnhancedVoicePipelineOrchestrator:
         try:
             # Start audio infrastructure (check if already running)
             if not self.audio_infrastructure.is_capturing:
-                if not self.audio_infrastructure.start_capture():
+                if not await self.run_sync(self.audio_infrastructure.start_capture):
                     self.logger.error("Failed to start audio infrastructure")
                     return False
             else:
@@ -555,7 +574,9 @@ class EnhancedVoicePipelineOrchestrator:
 
             # Start Kinect beamforming if available
             if self.kinect_beamformer:
-                if not self.kinect_beamformer.start_enhanced_audio_capture():
+                if not await self.run_sync(
+                    self.kinect_beamformer.start_enhanced_audio_capture
+                ):
                     self.logger.warning(
                         "Kinect beamforming failed to start, continuing without"
                     )
@@ -656,7 +677,7 @@ class EnhancedVoicePipelineOrchestrator:
     def _on_wake_word_detected(self, wake_word: str):
         """Handle wake word detection"""
         try:
-            self.logger.info(f"Enhanced wake word detected: '{wake_word}' - CALLBACK TRIGGERED")
+            self.logger.info(f"Wake word detected: '{wake_word}' - CALLBACK TRIGGERED")
             self._set_state(EnhancedPipelineState.WAKE_WORD_DETECTED)
 
             # Start new interaction
@@ -664,21 +685,29 @@ class EnhancedVoicePipelineOrchestrator:
 
             # Begin STT recording (schedule from thread-safe context)
             self.logger.info("Scheduling STT recording task...")
-            # Use call_soon_threadsafe to schedule the coroutine from a different thread
+
+            # Schedule the async recording task properly
             try:
-                loop = asyncio.get_running_loop()
-                loop.call_soon_threadsafe(
-                    lambda: asyncio.create_task(self._start_stt_recording())
-                )
-                self.logger.info("STT recording task scheduled")
-            except RuntimeError:
-                # No event loop running, use synchronous approach only
-                self.logger.warning("No event loop found, starting STT recording synchronously")
-                self._start_stt_recording_sync()
+                loop = self.event_loop
+                if loop.is_running():
+                    # Schedule the async method to run on the main event loop
+                    self.logger.info("Submitting STT recording task to event loop...")
+                    future = asyncio.run_coroutine_threadsafe(self._start_stt_recording(), loop)
+                    self.logger.info("STT recording task submitted successfully")
+                else:
+                    self.logger.error(
+                        "Event loop not running - cannot schedule STT recording"
+                    )
+            except RuntimeError as e:
+                self.logger.error(f"No event loop available: {e}")
+                # Fallback: try to create a new event loop if needed
+                try:
+                    self.event_loop.create_task(self._start_stt_recording())
+                except Exception as fallback_e:
+                    self.logger.error(f"Fallback also failed: {fallback_e}")
 
         except Exception as e:
             self.logger.error(f"Error handling wake word detection: {e}")
-            import traceback
             traceback.print_exc()
 
     def _start_new_interaction(self, wake_word: str):
@@ -708,20 +737,23 @@ class EnhancedVoicePipelineOrchestrator:
     async def _start_stt_recording(self):
         """Start STT recording for user command"""
         try:
+            self.logger.info("_start_stt_recording() method called - executing now")
             if self.is_recording:
                 self.logger.info("Recording already in progress, skipping duplicate")
                 return
+
             self.is_recording = True
-            self.logger.info("STT recording method called - starting recording")
+            self.logger.info("STT recording started - playing immediate notification")
             self._set_state(EnhancedPipelineState.RECORDING_COMMAND)
 
-            # Start STT recording mode
+            # Play notification sound FIRST - indicate we heard the wake word
+            self.logger.info("Playing notification sound - wake word acknowledged")
+            self._play_notification()
+
+            # Start STT recording mode after notification
             self.logger.info("Starting STT recording mode...")
             self.stt_service.start_recording_mode()
-
-            # Play notification sound - NOW the system is ready for user input
-            self.logger.info("Playing notification sound - ready for user input")
-            self._play_notification()
+            self.logger.info("STT recording mode active - ready for user input")
 
             # Record for up to 6 seconds or until silence
             recording_timeout = 6.0
@@ -740,11 +772,12 @@ class EnhancedVoicePipelineOrchestrator:
                 await self._process_stt(recorded_audio)
             else:
                 self.logger.warning("No audio recorded")
-                await self._handle_interaction_error("No audio recorded")
+                await self._reset_to_listening_state()
 
         except Exception as e:
             self.logger.error(f"STT recording error: {e}")
-            await self._handle_interaction_error(f"Recording failed: {e}")
+            self.is_recording = False
+            self._reset_to_listening_state()
 
     def _start_stt_recording_sync(self):
         """Synchronous version of STT recording for thread-safe calling"""
@@ -766,150 +799,251 @@ class EnhancedVoicePipelineOrchestrator:
 
             # For sync version, we'll use a simpler approach
             self.logger.info("Recording started - user has 6 seconds to speak...")
-            
+
             # Start a timer to handle recording completion
             def complete_recording():
                 try:
-                    time.sleep(6.0)  # Wait for recording timeout
                     self.logger.info("Recording timeout reached, stopping...")
-                    self.is_recording = False  # Reset recording flag
                     recorded_audio = self.stt_service.stop_recording_mode()
-                    
+                    self.is_recording = False  # Reset recording flag
+
                     if recorded_audio is not None:
                         self.logger.info("Audio recorded, processing with STT...")
-                        self.logger.info(f"Recorded audio array shape: {recorded_audio.shape}")
-                        
+
                         # Process the audio with STT (synchronously)
                         try:
-                            result = self.stt_service.transcribe_audio(recorded_audio, "voice_command")
+                            result = self.stt_service.transcribe_audio(
+                                recorded_audio, "voice_command"
+                            )
                             if result and result.get("success"):
                                 transcription = result.get("transcription", "").strip()
-                                confidence = result.get("quality_metrics", {}).get("avg_confidence", 0.0)
-                                self.logger.info(f"STT Result: '{transcription}' (confidence: {confidence:.2f})")
-                                
+                                confidence = result.get("quality_metrics", {}).get(
+                                    "avg_confidence", 0.0
+                                )
+                                self.logger.info(
+                                    f"STT Result: '{transcription}' (confidence: {confidence:.2f})"
+                                )
+
                                 if transcription:
-                                    self.logger.info(f"Command recognized: {transcription}")
+                                    self.logger.info(
+                                        f"Command recognized: {transcription}"
+                                    )
                                     # Send to AI engine for processing (async in thread)
                                     try:
-                                        self.logger.info(f"AI engine status: {self.ai_engine is not None}")
+                                        self.logger.info(
+                                            f"AI engine status: {self.ai_engine is not None}"
+                                        )
                                         if not self.ai_engine:
-                                            self.logger.warning("AI engine not available - attempting to create one")
+                                            self.logger.warning(
+                                                "AI engine not available - attempting to create one"
+                                            )
                                             # Try to create AI engine on demand
                                             try:
-                                                from src.services.ai.ai_engine import create_ai_engine
-                                                import asyncio
-                                                
+                                                from src.services.ai.ai_engine import (
+                                                    create_ai_engine,
+                                                )
+
                                                 def create_ai():
                                                     loop = asyncio.new_event_loop()
                                                     asyncio.set_event_loop(loop)
                                                     try:
-                                                        ai_engine = loop.run_until_complete(create_ai_engine())
+                                                        ai_engine = (
+                                                            loop.run_until_complete(
+                                                                create_ai_engine()
+                                                            )
+                                                        )
                                                         self.ai_engine = ai_engine
-                                                        self.logger.info("AI engine created on demand")
+                                                        self.logger.info(
+                                                            "AI engine created on demand"
+                                                        )
                                                         return True
                                                     except Exception as e:
-                                                        self.logger.error(f"Failed to create AI engine on demand: {e}")
+                                                        self.logger.error(
+                                                            f"Failed to create AI engine on demand: {e}"
+                                                        )
                                                         return False
                                                     finally:
                                                         loop.close()
-                                                
+
                                                 if create_ai():
-                                                    self.logger.info("Using on-demand AI engine")
+                                                    self.logger.info(
+                                                        "Using on-demand AI engine"
+                                                    )
                                                 else:
-                                                    self.logger.error("Could not create AI engine - no AI processing available")
+                                                    self.logger.error(
+                                                        "Could not create AI engine - no AI processing available"
+                                                    )
                                                     return
                                             except Exception as e:
-                                                self.logger.error(f"Error creating AI engine on demand: {e}")
+                                                self.logger.error(
+                                                    f"Error creating AI engine on demand: {e}"
+                                                )
                                                 return
-                                        
+
                                         if self.ai_engine:
-                                            self.logger.info("Sending command to AI engine...")
-                                            # Schedule AI processing in a separate thread since we're in sync context
-                                            
-                                            def run_ai_processing():
-                                                # Streamlined AI processing without async overhead
+                                            self.logger.info(
+                                                "Processing command through agents first..."
+                                            )
+                                            # Try agent registry first, fall back to AI engine
+
+                                            def run_command_processing():
+                                                # Try agents first, then AI engine as fallback
                                                 try:
-                                                    ai_response = self._process_ai_command_sync(transcription)
-                                                    
+                                                    # First try the supervisor (which routes to agents/tools)
+                                                    supervisor_response = self._try_supervisor_processing_sync(
+                                                        transcription
+                                                    )
+
+                                                    if supervisor_response:
+                                                        self.logger.info(
+                                                            f"Supervisor handled command: {supervisor_response}"
+                                                        )
+                                                        ai_response = (
+                                                            supervisor_response
+                                                        )
+                                                    else:
+                                                        # Fall back to direct AI engine
+                                                        self.logger.info(
+                                                            "Supervisor failed, trying direct AI engine..."
+                                                        )
+                                                        ai_response = self._process_ai_command_sync(
+                                                            transcription
+                                                        )
+
                                                     if ai_response:
-                                                        self.logger.info(f"AI Response: {ai_response}")
-                                                        
+                                                        self.logger.info(
+                                                            f"AI Response: {ai_response}"
+                                                        )
+
                                                         # Store the full response for potential continuation
-                                                        self.last_ai_response = ai_response
-                                                        
+                                                        self.last_ai_response = (
+                                                            ai_response
+                                                        )
+
                                                         # Play TTS response
-                                                        self.logger.info("Generating TTS response...")
-                                                        
+                                                        self.logger.info(
+                                                            "Generating TTS response..."
+                                                        )
+
                                                         # Pause wake word detection during TTS
-                                                        if self.wake_word_service and hasattr(self.wake_word_service, 'pause_for_tts'):
+                                                        if (
+                                                            self.wake_word_service
+                                                            and hasattr(
+                                                                self.wake_word_service,
+                                                                "pause_for_tts",
+                                                            )
+                                                        ):
                                                             self.wake_word_service.pause_for_tts()
-                                                            self.logger.debug("Wake word detection paused for TTS")
-                                                        
+                                                            self.logger.debug(
+                                                                "Wake word detection paused for TTS"
+                                                            )
+
                                                         try:
                                                             if self.tts_service:
-                                                                audio_bytes = self.tts_service.synthesize_speech(ai_response)
+                                                                audio_bytes = self.tts_service.synthesize_speech(
+                                                                    ai_response
+                                                                )
                                                                 if audio_bytes:
-                                                                    self.logger.info("TTS audio generated successfully")
+                                                                    self.logger.info(
+                                                                        "TTS audio generated successfully"
+                                                                    )
                                                                     # Play through audio infrastructure if available
-                                                                    if self.tts_service.is_using_audio_infrastructure():
-                                                                        success = self.tts_service.synthesize_and_play_through_infrastructure(ai_response)
+                                                                    if (
+                                                                        self.tts_service.is_using_audio_infrastructure()
+                                                                    ):
+                                                                        success = self.tts_service.synthesize_and_play_through_infrastructure(
+                                                                            ai_response
+                                                                        )
                                                                         if success:
-                                                                            self.logger.info("TTS playback completed through audio infrastructure")
+                                                                            self.logger.info(
+                                                                                "TTS playback completed through audio infrastructure"
+                                                                            )
                                                                         else:
-                                                                            self.logger.warning("TTS playback failed through audio infrastructure")
-                                                                        
+                                                                            self.logger.warning(
+                                                                                "TTS playback failed through audio infrastructure"
+                                                                            )
+
                                                                         # Reset to listening state after TTS completion
                                                                         self._reset_to_listening_state()
                                                                     else:
                                                                         # Direct playback fallback
-                                                                        self.logger.info("Playing TTS audio directly...")
-                                                                        success = self.tts_service._play_audio_bytes(audio_bytes)
+                                                                        self.logger.info(
+                                                                            "Playing TTS audio directly..."
+                                                                        )
+                                                                        success = self.tts_service._play_audio_bytes(
+                                                                            audio_bytes
+                                                                        )
                                                                         if success:
-                                                                            self.logger.info("TTS playback completed")
+                                                                            self.logger.info(
+                                                                                "TTS playback completed"
+                                                                            )
                                                                         else:
-                                                                            self.logger.warning("TTS direct playback failed")
-                                                                        
+                                                                            self.logger.warning(
+                                                                                "TTS direct playback failed"
+                                                                            )
+
                                                                         # Reset to listening state after TTS completion
                                                                         self._reset_to_listening_state()
                                                                 else:
-                                                                    self.logger.error("TTS audio generation failed")
+                                                                    self.logger.error(
+                                                                        "TTS audio generation failed"
+                                                                    )
                                                                     self._reset_to_listening_state()
                                                             else:
-                                                                self.logger.warning("TTS service not available")
+                                                                self.logger.warning(
+                                                                    "TTS service not available"
+                                                                )
                                                                 self._reset_to_listening_state()
                                                         except Exception as tts_e:
-                                                            self.logger.error(f"TTS processing error: {tts_e}")
+                                                            self.logger.error(
+                                                                f"TTS processing error: {tts_e}"
+                                                            )
                                                             self._reset_to_listening_state()
                                                     else:
-                                                        self.logger.warning("No AI response received")
+                                                        self.logger.warning(
+                                                            "No AI response received"
+                                                        )
                                                         self._reset_to_listening_state()
                                                 except Exception as e:
-                                                    self.logger.error(f"AI processing thread error: {e}")
+                                                    self.logger.error(
+                                                        f"AI processing thread error: {e}"
+                                                    )
                                                     self._reset_to_listening_state()
-                                            
-                                            # Start AI processing in background thread
-                                            ai_thread = threading.Thread(target=run_ai_processing, daemon=True)
-                                            ai_thread.start()
+
+                                            # Start command processing in background thread
+                                            command_thread = threading.Thread(
+                                                target=run_command_processing,
+                                                daemon=True,
+                                            )
+                                            command_thread.start()
                                         else:
-                                            self.logger.warning("AI engine not available")
+                                            self.logger.warning(
+                                                "AI engine not available"
+                                            )
                                     except Exception as ai_error:
-                                        self.logger.error(f"AI processing error: {ai_error}")
+                                        self.logger.error(
+                                            f"AI processing error: {ai_error}"
+                                        )
                                 else:
                                     self.logger.info("No transcription produced")
                             else:
-                                error = result.get("error", "Unknown error") if result else "STT failed"
+                                error = (
+                                    result.get("error", "Unknown error")
+                                    if result
+                                    else "STT failed"
+                                )
                                 self.logger.error(f"STT processing failed: {error}")
                         except Exception as e:
                             self.logger.error(f"STT processing error: {e}")
                     else:
                         self.logger.warning("No audio recorded")
-                    
+
                     # Return to listening state
                     self._set_state(EnhancedPipelineState.LISTENING)
-                    
+
                 except Exception as e:
                     self.logger.error(f"Recording completion error: {e}")
-            
+
             # Start the completion timer in a separate thread
             timer_thread = threading.Thread(target=complete_recording, daemon=True)
             timer_thread.start()
@@ -919,23 +1053,241 @@ class EnhancedVoicePipelineOrchestrator:
             self._set_state(EnhancedPipelineState.LISTENING)
 
     async def _process_ai_command(self, command: str) -> str:
-        """Process command with AI engine (async version)"""
+        """Process command with AI engine - SIMPLIFIED"""
         try:
+            # Ensure AI Engine exists
             if not self.ai_engine:
-                return None
-            
-            # Process with AI engine using correct method
-            response = await self.ai_engine.process_query(command)
-            
-            if response and response.confidence > 0:
-                return response.content.strip()
-            else:
-                error_msg = response.metadata.get("error", "Unknown error") if response else "No response"
-                self.logger.error(f"AI processing failed: {error_msg}")
-                return None
-                
+                self.logger.info("Creating AI engine on demand...")
+                from src.services.ai.ai_engine import create_ai_engine
+
+                self.ai_engine = await create_ai_engine()
+
+            if not self.ai_engine:
+                return "I'm sorry, the AI system is not available right now."
+
+            # Use supervisor routing directly (bypass AI Engine's flawed process_query)
+            try:
+                result = await self.ai_engine.supervisor.run(command, timeout=30.0)
+
+                if result and "messages" in result and result["messages"]:
+                    # Extract response from supervisor result structure
+                    last_message = result["messages"][-1]
+                    response_text = (
+                        last_message.content
+                        if hasattr(last_message, "content")
+                        else str(last_message)
+                    )
+                    return response_text
+                elif result and "response" in result:
+                    return result["response"]
+                else:
+                    return "I didn't get a response from the AI system."
+
+            except asyncio.TimeoutError:
+                return "The request took too long to process. Please try again."
+            except Exception as e:
+                self.logger.error(f"Supervisor processing error: {e}")
+                return "I encountered an error processing your request."
+
         except Exception as e:
             self.logger.error(f"AI command processing error: {e}")
+            return "I'm sorry, I couldn't process that request."
+
+    def _try_supervisor_processing_sync(self, command: str) -> str:
+        """Process command through supervisor (with fast-path optimization)"""
+        try:
+            # FAST PATH: Check for common lighting commands first (avoid 6s delay)
+            fast_response = self._try_fast_path_routing(command)
+            if fast_response:
+                self.logger.info("Fast-path handled command")
+                return fast_response
+
+            if not self.ai_engine or not self.ai_engine.supervisor:
+                self.logger.warning("Supervisor not available")
+                return None
+
+            # SLOW PATH: Full supervisor routing for complex commands
+            self.logger.info("Using full supervisor routing...")
+
+            # Create async context for supervisor processing
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+
+            try:
+                # Use supervisor.run() which has agent/tool routing logic (NOT ai_engine.process_query)
+                self.logger.info(
+                    "Routing command through supervisor for agent/tool decision..."
+                )
+                result = loop.run_until_complete(
+                    self.ai_engine.supervisor.run(command, timeout=30.0)
+                )
+
+                if result:
+                    # Extract response from supervisor result structure
+                    if "response" in result:
+                        response_text = result["response"]
+                    elif "messages" in result and result["messages"]:
+                        # Extract from AI message
+                        last_message = result["messages"][-1]
+                        response_text = (
+                            last_message.content
+                            if hasattr(last_message, "content")
+                            else str(last_message)
+                        )
+                    else:
+                        response_text = str(result)
+
+                    self.logger.info(
+                        f"Supervisor processed command: {response_text[:100]}..."
+                    )
+                    return response_text
+                else:
+                    self.logger.warning("Supervisor returned no response")
+                    return None
+
+            finally:
+                loop.close()
+
+        except Exception as e:
+            self.logger.error(f"Supervisor processing error: {e}")
+            return None
+
+    def _try_fast_path_routing(self, command: str) -> str:
+        """Fast-path routing for common commands (avoid supervisor delay)"""
+        try:
+            command_lower = command.lower()
+
+            # Common lighting patterns
+            lighting_patterns = [
+                ("turn on", "lights", "on"),
+                ("turn off", "lights", "off"),
+                ("dim", "lights", "dim"),
+                ("brighten", "lights", "brighten"),
+                ("lights on", "lights", "on"),
+                ("lights off", "lights", "off"),
+            ]
+
+            for trigger, device_type, action in lighting_patterns:
+                if trigger in command_lower and (
+                    "light" in command_lower or device_type in command_lower
+                ):
+                    # Extract room if possible
+                    room = "living room"  # Default
+                    if "living room" in command_lower:
+                        room = "living room"
+                    elif "bedroom" in command_lower:
+                        room = "bedroom"
+                    elif "kitchen" in command_lower:
+                        room = "kitchen"
+                    elif "stairs" in command_lower:
+                        room = "stairs"
+
+                    # Execute directly through LangGraph agent
+                    return self._execute_fast_lighting_command(action, room)
+
+            # Common media patterns
+            media_patterns = [
+                ("play", "media", "play"),
+                ("pause", "media", "pause"),
+                ("stop", "media", "stop"),
+                ("resume", "media", "resume"),
+                ("search for", "media", "search"),
+                ("find movie", "media", "search"),
+                ("play movie", "media", "play"),
+                ("what movies", "media", "browse"),
+            ]
+
+            for trigger, device_type, action in media_patterns:
+                if trigger in command_lower:
+                    # Execute directly through media LangGraph agent
+                    return self._execute_fast_media_command(action, command)
+
+            # No fast-path match
+            return None
+
+        except Exception as e:
+            self.logger.error(f"Fast-path routing error: {e}")
+            return None
+
+    def _execute_fast_lighting_command(self, action: str, room: str) -> str:
+        """Execute lighting command directly through LangGraph agent"""
+        try:
+            from ...agents.registry.agent_registry import agent_registry
+
+            # Build lighting command
+            command = (
+                f"turn {action} {room} lights"
+                if action in ["on", "off"]
+                else f"{action} {room} lights"
+            )
+
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+
+            try:
+                # Initialize agent registry if needed
+                if not hasattr(agent_registry, "agents") or not agent_registry.agents:
+                    loop.run_until_complete(agent_registry.initialize())
+
+                # Get LangGraph agent directly
+                langgraph_agent = agent_registry.get_agent("smart_home_langgraph")
+                if langgraph_agent:
+                    self.logger.info(
+                        f"Fast-path: routing '{command}' to LangGraph agent"
+                    )
+                    result = loop.run_until_complete(
+                        langgraph_agent.execute_intent(
+                            command, {"source": "voice_fast_path", "room": room}
+                        )
+                    )
+
+                    if result and result.success:
+                        return result.message
+                    elif result:
+                        return result.message  # Return message even if not successful
+
+                return None
+
+            finally:
+                loop.close()
+
+        except Exception as e:
+            self.logger.error(f"Fast lighting command execution error: {e}")
+            return None
+
+    def _execute_fast_media_command(self, action: str, command: str) -> str:
+        """Execute media command directly through media LangGraph agent"""
+        try:
+            from ...agents.registry.agent_registry import agent_registry
+
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+
+            try:
+                # Initialize agent registry if needed
+                if not hasattr(agent_registry, "agents") or not agent_registry.agents:
+                    loop.run_until_complete(agent_registry.initialize())
+
+                # Get media LangGraph agent directly
+                media_agent = agent_registry.get_agent("media_langgraph")
+                if media_agent:
+                    self.logger.info(f"Fast-path: routing '{command}' to media agent")
+                    result = loop.run_until_complete(
+                        media_agent.run(
+                            command, {"source": "voice_fast_path", "action": action}
+                        )
+                    )
+
+                    if result:
+                        return result
+
+                return None
+
+            finally:
+                loop.close()
+
+        except Exception as e:
+            self.logger.error(f"Fast media command execution error: {e}")
             return None
 
     def _process_ai_command_sync(self, command: str) -> str:
@@ -943,44 +1295,76 @@ class EnhancedVoicePipelineOrchestrator:
         try:
             if not self.ai_engine:
                 return None
-            
+
             # Check for continuation request
-            if command.lower().strip() in ['continue', 'go on', 'keep going', 'more', 'finish']:
+            if command.lower().strip() in [
+                "continue",
+                "go on",
+                "keep going",
+                "more",
+                "finish",
+            ]:
                 if self.pending_continuation and self.last_query:
                     self.logger.info("Processing continuation request...")
                     return self._get_continuation_response()
                 else:
                     return "I don't have anything to continue. Please ask me a new question."
-            
+
             # Store query for potential continuation
             self.last_query = command
             self.pending_continuation = False
-            
-            # Direct synchronous call to AI engine for faster processing
-            import asyncio
+
+            # Direct synchronous call to supervisor (bypass AI engine's flawed process_query)
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
-                response = loop.run_until_complete(self.ai_engine.process_query(command))
+                result = loop.run_until_complete(
+                    self.ai_engine.supervisor.run(command, timeout=30.0)
+                )
                 
+                # Convert supervisor result to expected format
+                if result and "messages" in result and result["messages"]:
+                    last_message = result["messages"][-1]
+                    response_content = (
+                        last_message.content
+                        if hasattr(last_message, "content")
+                        else str(last_message)
+                    )
+                    # Create AIResponse-like object
+                    response = type('AIResponse', (), {
+                        'content': response_content,
+                        'confidence': 0.95,  # High confidence for tool execution
+                        'metadata': {'is_truncated': False}
+                    })()
+                else:
+                    return None
+
                 if response and response.confidence > 0:
                     response_text = response.content.strip()
-                    
+
                     # Check if response was truncated
                     is_truncated = response.metadata.get("is_truncated", False)
                     if is_truncated:
                         self.pending_continuation = True
-                        response_text += " Would you like me to continue? Just say 'continue'."
-                        self.logger.info("Response was truncated - offering continuation")
-                    
+                        response_text += (
+                            " Would you like me to continue? Just say 'continue'."
+                        )
+                        self.logger.info(
+                            "Response was truncated - offering continuation"
+                        )
+
                     return response_text
                 else:
-                    error_msg = response.metadata.get("error", "Unknown error") if response else "No response"
+                    error_msg = (
+                        response.metadata.get("error", "Unknown error")
+                        if response
+                        else "No response"
+                    )
                     self.logger.error(f"AI processing failed: {error_msg}")
                     return None
             finally:
                 loop.close()
-                
+
         except Exception as e:
             self.logger.error(f"AI command processing error: {e}")
             return None
@@ -990,15 +1374,33 @@ class EnhancedVoicePipelineOrchestrator:
         try:
             if not self.ai_engine or not self.last_query:
                 return None
-                
+
             continuation_prompt = f"Please continue your previous response to: {self.last_query}. Pick up where you left off and complete the response."
-            
-            import asyncio
+
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
-                response = loop.run_until_complete(self.ai_engine.process_query(continuation_prompt))
+                result = loop.run_until_complete(
+                    self.ai_engine.supervisor.run(continuation_prompt, timeout=15.0)
+                )
                 
+                # Convert supervisor result to expected format
+                if result and "messages" in result and result["messages"]:
+                    last_message = result["messages"][-1]
+                    response_content = (
+                        last_message.content
+                        if hasattr(last_message, "content")
+                        else str(last_message)
+                    )
+                    # Create AIResponse-like object
+                    response = type('AIResponse', (), {
+                        'content': response_content,
+                        'confidence': 0.95,
+                        'metadata': {'is_truncated': False}
+                    })()
+                else:
+                    response = None
+
                 if response and response.confidence > 0:
                     self.pending_continuation = False  # Clear continuation state
                     return response.content.strip()
@@ -1006,7 +1408,7 @@ class EnhancedVoicePipelineOrchestrator:
                     return "I'm sorry, I couldn't continue the previous response."
             finally:
                 loop.close()
-                
+
         except Exception as e:
             self.logger.error(f"Continuation processing error: {e}")
             return "I'm sorry, I encountered an error while continuing."
@@ -1015,34 +1417,43 @@ class EnhancedVoicePipelineOrchestrator:
         """Reset system to listening state after completing interaction"""
         try:
             self.logger.info("Resetting to listening state - ready for next wake word")
-            
+
             # Reset state flags
             self.is_recording = False
             self.is_speaking = False
-            
+
             # Return to listening state
             self._set_state(EnhancedPipelineState.LISTENING)
-            
+
             # Re-enable wake word detection properly
             if self.wake_word_service:
-                if hasattr(self.wake_word_service, 'resume_after_tts'):
+                if hasattr(self.wake_word_service, "resume_after_tts"):
                     self.wake_word_service.resume_after_tts()
                     self.logger.info("Wake word detection resumed after TTS")
-                if hasattr(self.wake_word_service, 'resume_after_stt'):
+                if hasattr(self.wake_word_service, "resume_after_stt"):
                     self.wake_word_service.resume_after_stt()
                     self.logger.info("Wake word detection resumed after STT")
-                
+
                 # Ensure the service is in proper listening state
-                if hasattr(self.wake_word_service, 'start_detection'):
+                if hasattr(self.wake_word_service, "start_detection"):
                     if not self.wake_word_service.running:
                         self.wake_word_service.start_detection()
                         self.logger.info("Wake word detection restarted")
-                
+
         except Exception as e:
             self.logger.error(f"Error resetting to listening state: {e}")
 
     async def _process_stt(self, audio_data):
-        """Process STT with enhanced confidence"""
+        """Process STT with enhanced confidence (pauses wakeword during STT)."""
+        # Pause wakeword while we run STT to avoid cross-talk / echo triggers
+        try:
+            if self.wake_word_service and hasattr(
+                self.wake_word_service, "pause_for_stt"
+            ):
+                self.wake_word_service.pause_for_stt()
+        except Exception as e:
+            self.logger.warning(f"Could not pause wakeword for STT: {e}")
+
         try:
             self._set_state(EnhancedPipelineState.PROCESSING_STT)
 
@@ -1060,7 +1471,6 @@ class EnhancedVoicePipelineOrchestrator:
 
             # Apply TV dialogue filtering if enabled
             if self.config.tv_dialogue_filtering_enabled and self.confidence_scorer:
-                # Check if this looks like TV dialogue
                 enhanced_metrics = self.confidence_scorer.calculate_enhanced_confidence(
                     text=transcription,
                     detected_wake_word=self.current_interaction["wake_word"],
@@ -1084,7 +1494,8 @@ class EnhancedVoicePipelineOrchestrator:
                 if enhanced_metrics.combined_confidence < 0.4:
                     self.stats["tv_filtered_attempts"] += 1
                     self.logger.info(
-                        f"Filtered potential TV dialogue: '{transcription}' (conf: {enhanced_metrics.combined_confidence:.2f})"
+                        f"Filtered potential TV dialogue: '{transcription}' "
+                        f"(conf: {enhanced_metrics.combined_confidence:.2f})"
                     )
                     # Return to listening instead of error
                     self._set_state(EnhancedPipelineState.LISTENING)
@@ -1103,6 +1514,16 @@ class EnhancedVoicePipelineOrchestrator:
             self.logger.error(f"Enhanced STT processing error: {e}")
             await self._handle_interaction_error(f"STT processing failed: {e}")
 
+        finally:
+            # Resume wakeword after STT completes (TTS will pause again below)
+            try:
+                if self.wake_word_service and hasattr(
+                    self.wake_word_service, "resume_after_stt"
+                ):
+                    self.wake_word_service.resume_after_stt()
+            except Exception as e:
+                self.logger.warning(f"Could not resume wakeword after STT: {e}")
+
     async def _process_with_ai(self, user_command: str):
         """Process command with AI Engine"""
         try:
@@ -1114,18 +1535,34 @@ class EnhancedVoicePipelineOrchestrator:
                 self.logger.info("AI Engine not initialized - creating on demand...")
                 self.ai_engine = await create_ai_engine()
 
-            # Process with AI Engine
-            ai_response = await self.ai_engine.process_query(
-                user_command, timeout=self.config.ai_engine_config["timeout"]
+            # Process with supervisor directly (bypass AI Engine's flawed process_query)
+            supervisor_result = await self.ai_engine.supervisor.run(
+                user_command, timeout=30.0  # Use fixed timeout instead of config
             )
 
-            # Convert AIResponse to expected format
-            ai_result = {
-                "response": ai_response.content,
-                "processing_time": ai_response.processing_time,
-                "confidence": ai_response.confidence,
-                "source": ai_response.source,
-            }
+            # Convert supervisor result to expected format
+            if supervisor_result and "messages" in supervisor_result and supervisor_result["messages"]:
+                last_message = supervisor_result["messages"][-1]
+                response_content = (
+                    last_message.content
+                    if hasattr(last_message, "content")
+                    else str(last_message)
+                )
+                processing_time = supervisor_result.get("total_processing_time", time.time() - ai_start_time)
+                
+                ai_result = {
+                    "response": response_content,
+                    "processing_time": processing_time,
+                    "confidence": 0.95,  # High confidence for tool execution
+                    "source": "supervisor",
+                }
+            else:
+                ai_result = {
+                    "response": "I couldn't process that request.",
+                    "processing_time": time.time() - ai_start_time,
+                    "confidence": 0.0,
+                    "source": "error",
+                }
 
             ai_processing_time = time.time() - ai_start_time
             self.current_interaction["stage_times"]["ai_complete"] = time.time()
@@ -1137,8 +1574,10 @@ class EnhancedVoicePipelineOrchestrator:
                 return
 
             self.current_interaction["ai_response"] = ai_response
+            # Clean AI response for logging (remove problematic Unicode characters)
+            clean_response = ai_response[:100].encode('ascii', 'replace').decode('ascii')
             self.logger.info(
-                f"AI response ready ({ai_processing_time:.2f}s): {ai_response[:100]}..."
+                f"AI response ready ({ai_processing_time:.2f}s): {clean_response}..."
             )
 
             # Generate TTS
@@ -1163,55 +1602,125 @@ class EnhancedVoicePipelineOrchestrator:
             return "I had trouble processing that request."
 
     async def _generate_and_play_tts(self, response_text: str):
-        """Generate and play TTS response"""
+        """Generate and play TTS response (avoids double-synth and pauses wake word during TTS)"""
         try:
             self._set_state(EnhancedPipelineState.GENERATING_TTS)
             tts_start_time = time.time()
 
-            # Generate TTS using enhanced service
-            audio_bytes = self.tts_service.synthesize_speech(response_text)
+            audio_bytes = None
+            using_infra = False
 
-            if audio_bytes:
-                tts_generation_time = time.time() - tts_start_time
-                self.current_interaction["stage_times"]["tts_generated"] = time.time()
+            # If the TTS service is wired to audio infrastructure, let it handle playback.
+            try:
+                using_infra = bool(
+                    getattr(
+                        self.tts_service, "is_using_audio_infrastructure", lambda: False
+                    )()
+                )
+            except Exception:
+                using_infra = False
 
-                # Play audio
-                await self._play_tts_audio(audio_bytes)
-            else:
+            if not using_infra:
+                # Synthesize now; we'll play the bytes directly
+                audio_bytes = self.tts_service.synthesize_speech(response_text)
+
+            if audio_bytes is None and not using_infra:
+                # Could not synthesize; use fallback
                 await self._play_fallback_tts(response_text)
+                return
+
+            self.current_interaction["stage_times"]["tts_generated"] = time.time()
+
+            # Play (handles pause/resume around TTS)
+            await self._play_tts_audio(audio_bytes if not using_infra else None)
 
         except Exception as e:
             self.logger.error(f"Enhanced TTS generation error: {e}")
             await self._play_fallback_tts(response_text)
 
     async def _play_tts_audio(self, audio_bytes: bytes):
-        """Play TTS audio"""
+        """Play TTS audio; handles infra/non-infra paths and wake-word pause/resume."""
         try:
             self._set_state(EnhancedPipelineState.SPEAKING)
             self.is_speaking = True
 
-            # Use TTS service's audio infrastructure integration
-            if self.tts_service.is_using_audio_infrastructure():
-                success = self.tts_service.synthesize_and_play_through_infrastructure(
-                    self.current_interaction["ai_response"]
+            # Pause wake word explicitly for TTS playback (prevents self-triggering)
+            try:
+                if self.wake_word_service and hasattr(
+                    self.wake_word_service, "pause_for_tts"
+                ):
+                    self.wake_word_service.pause_for_tts()
+            except Exception as e:
+                self.logger.warning(f"Could not pause wake word for TTS: {e}")
+
+            # Use audio infrastructure if available
+            using_infra = False
+            try:
+                using_infra = bool(
+                    getattr(
+                        self.tts_service, "is_using_audio_infrastructure", lambda: False
+                    )()
                 )
+            except Exception:
+                using_infra = False
+
+            if using_infra:
+                # Let infra synth/play using the text (no double-synth).
+                text = self.current_interaction.get("ai_response", "")
+                try:
+                    result = (
+                        self.tts_service.synthesize_and_play_through_infrastructure(
+                            text
+                        )
+                    )
+                except TypeError:
+                    # Older API may not accept args; just call it
+                    result = (
+                        self.tts_service.synthesize_and_play_through_infrastructure()
+                    )
+
+                # Try to sleep for playback duration if provided; else estimate
+                duration_s = None
+                if isinstance(result, (tuple, list)) and len(result) >= 2:
+                    # (success, duration_secs)
+                    duration_s = result[1]
+                    result = bool(result[0])
+                success = bool(result)
 
                 if success:
-                    # Wait for playback to complete (simplified)
-                    await asyncio.sleep(len(audio_bytes) / 32000)  # Rough estimate
+                    if not isinstance(duration_s, (int, float)) or duration_s <= 0:
+                        duration_s = self._estimate_tts_duration(
+                            self.current_interaction.get("ai_response", "")
+                        )
+                    await asyncio.sleep(duration_s)
                 else:
+                    # Fallback to local if infra fails
                     await self._play_fallback_tts(
-                        self.current_interaction["ai_response"]
+                        self.current_interaction.get("ai_response", "")
                     )
                     return
             else:
-                # Direct audio playback fallback
+                # Direct playback path using bytes we synthesized earlier
                 success = self.tts_service._play_audio_bytes(audio_bytes)
                 if not success:
                     await self._play_fallback_tts(
-                        self.current_interaction["ai_response"]
+                        self.current_interaction.get("ai_response", "")
                     )
                     return
+
+            # Resume wake word after TTS
+            try:
+                if self.wake_word_service and hasattr(
+                    self.wake_word_service, "resume_after_tts"
+                ):
+                    self.wake_word_service.resume_after_tts()
+                if self.wake_word_service and hasattr(
+                    self.wake_word_service, "resume_after_stt"
+                ):
+                    # If STT was paused before AI, resume here as well
+                    self.wake_word_service.resume_after_stt()
+            except Exception as e:
+                self.logger.warning(f"Could not resume wake word after TTS: {e}")
 
             await self._complete_interaction()
 
@@ -1239,7 +1748,7 @@ class EnhancedVoicePipelineOrchestrator:
                 except Exception as e:
                     self.logger.error(f"Fallback TTS error: {e}")
 
-            await asyncio.get_event_loop().run_in_executor(None, run_tts)
+            await self.event_loop.run_in_executor(None, run_tts)
             await self._complete_interaction()
 
         except Exception as e:
@@ -1385,6 +1894,7 @@ class EnhancedVoicePipelineOrchestrator:
                 # Try to import soundfile for WAV playback
                 try:
                     import soundfile as sf
+
                     data, fs = sf.read(self.notification_sound_path)
                     sd.play(data, fs)
                     self.logger.debug("Wake word notification sound played")
@@ -1394,12 +1904,12 @@ class EnhancedVoicePipelineOrchestrator:
             else:
                 # Fallback: simple beep using numpy
                 self._play_fallback_beep()
-                
+
         except Exception as e:
             self.logger.error(f"Notification sound error: {e}")
             # Text fallback
             self.logger.info("*** WAKE WORD DETECTED - READY FOR COMMAND ***")
-    
+
     def _play_fallback_beep(self):
         """Play fallback notification beep"""
         try:
@@ -1411,6 +1921,24 @@ class EnhancedVoicePipelineOrchestrator:
             self.logger.debug("Wake word notification beep played")
         except Exception as e:
             self.logger.error(f"Fallback beep error: {e}")
+
+    def _estimate_tts_duration(self, text: str) -> float:
+        """Estimate TTS duration based on text length"""
+        try:
+            if not text:
+                return 1.0  # Minimum duration
+            
+            # Rough estimation: ~150 words per minute, ~5 characters per word
+            words = len(text) / 5.0
+            duration = (words / 150.0) * 60.0  # Convert to seconds
+            
+            # Add minimum and maximum bounds
+            duration = max(1.0, min(30.0, duration))  # Between 1-30 seconds
+            
+            return duration
+        except Exception as e:
+            self.logger.error(f"Error estimating TTS duration: {e}")
+            return 3.0  # Default fallback
 
     def get_enhanced_status(self) -> Dict[str, Any]:
         """Get comprehensive enhanced pipeline status"""
@@ -1454,22 +1982,36 @@ class EnhancedVoicePipelineOrchestrator:
     def get_performance_metrics(self) -> Dict[str, Any]:
         """Dashboard compatibility method - returns performance metrics"""
         enhanced_status = self.get_enhanced_status()
-        
+
         # Extract performance-focused metrics for dashboard
         return {
             "success_rate": (
-                enhanced_status["statistics"]["successful_interactions"] 
+                enhanced_status["statistics"]["successful_interactions"]
                 / max(1, enhanced_status["statistics"]["total_interactions"])
             ),
-            "average_total_time": enhanced_status["statistics"]["average_total_time"],  # Dashboard expects this key
-            "average_response_time": enhanced_status["statistics"]["average_total_time"],  # Alternative naming
-            "average_confidence": enhanced_status["statistics"]["average_confidence_score"],
+            "average_total_time": enhanced_status["statistics"][
+                "average_total_time"
+            ],  # Dashboard expects this key
+            "average_response_time": enhanced_status["statistics"][
+                "average_total_time"
+            ],  # Alternative naming
+            "average_confidence": enhanced_status["statistics"][
+                "average_confidence_score"
+            ],
             "total_interactions": enhanced_status["statistics"]["total_interactions"],
             "failed_interactions": enhanced_status["statistics"]["failed_interactions"],
-            "room_optimization_active": enhanced_status["enhanced_features"]["room_optimization"],
-            "beamforming_active": enhanced_status["enhanced_features"]["kinect_beamforming"],
-            "tv_filtering_active": enhanced_status["enhanced_features"]["tv_dialogue_filtering"],
-            "tv_filtered_attempts": enhanced_status["statistics"]["tv_filtered_attempts"]
+            "room_optimization_active": enhanced_status["enhanced_features"][
+                "room_optimization"
+            ],
+            "beamforming_active": enhanced_status["enhanced_features"][
+                "kinect_beamforming"
+            ],
+            "tv_filtering_active": enhanced_status["enhanced_features"][
+                "tv_dialogue_filtering"
+            ],
+            "tv_filtered_attempts": enhanced_status["statistics"][
+                "tv_filtered_attempts"
+            ],
         }
 
 

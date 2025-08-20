@@ -3,7 +3,7 @@
 OCTAVIA Production Voice AI System
 Enterprise-grade 24/7 voice assistant with:
 - AI Engine with hot model loading for sub-3 second responses
-- Enhanced voice orchestrator with beamforming and confidence scoring  
+- Enhanced voice orchestrator with beamforming and confidence scoring
 - Kinect audio infrastructure with room optimization
 - Professional dashboard with real-time monitoring
 - GPU optimization for Tesla P40 + RTX 3060 architecture
@@ -19,12 +19,23 @@ from typing import Dict, Any
 from dataclasses import dataclass
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from dotenv import load_dotenv
+from src.core.config_utils import get_confidence_threshold
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Clear problematic cached environment variables and load from .env
+if "HOME_ASSISTANT_URL" in os.environ and os.environ["HOME_ASSISTANT_URL"].startswith(
+    "http://"
+):
+    del os.environ["HOME_ASSISTANT_URL"]
+load_dotenv()
+
 # Set AI Engine configuration
-os.environ.setdefault("OCTAVIA_SUPERVISOR_MODEL", "deepseek-coder-v2:16b-lite-instruct-q5_K_M")
+os.environ.setdefault(
+    "OCTAVIA_SUPERVISOR_MODEL", "deepseek-coder-v2:16b-lite-instruct-q5_K_M"
+)
 os.environ.setdefault("OCTAVIA_MAX_RESPONSE_TIME", "5.0")  # Target 5 seconds max
 os.environ.setdefault("OCTAVIA_ENABLE_PRELOAD", "true")
 
@@ -79,12 +90,14 @@ class ProductionConfig:
     # Audio settings optimized for high-end hardware (64GB RAM, NVMe, Ryzen 9 5850x)
     audio_sample_rate: int = 16000
     audio_channels: int = 1
-    audio_chunk_size: int = 4000  # 250ms for faster wake word detection (like simple system)
+    audio_chunk_size: int = (
+        4000  # 250ms for faster wake word detection (like simple system)
+    )
     audio_buffer_duration: float = 30.0  # Larger buffer for high-end system
 
     # Wake word settings (your proven values - match simple system)
     wake_words: list = None
-    wake_word_confidence: float = 0.3  # Much lower like simple system
+    wake_word_confidence: float = None  # Use centralized config
     wake_word_timeout: float = 5.0
 
     # STT settings with caching
@@ -107,7 +120,9 @@ class ProductionConfig:
 
     def __post_init__(self):
         if self.wake_words is None:
-            self.wake_words = ["octavia", "hey octavia", "computer"]
+            self.wake_words = ["octavia"]
+        if self.wake_word_confidence is None:
+            self.wake_word_confidence = get_confidence_threshold()
 
 
 class ProductionVoiceSystem:
@@ -121,7 +136,7 @@ class ProductionVoiceSystem:
         self.config = config or ProductionConfig()
         self.system_logger = system_logger
 
-        # Core components  
+        # Core components
         self.ai_engine = None
         self.pipeline_orchestrator = None
         self.voice_dashboard = None
@@ -168,11 +183,11 @@ class ProductionVoiceSystem:
             if not await self._initialize_enterprise_systems():
                 return False
 
-            # 1. Initialize AI Engine  
+            # 1. Initialize AI Engine
             if not await self._initialize_ai_engine():
                 return False
 
-            # 2. Initialize Enhanced Voice Pipeline (includes audio infrastructure)  
+            # 2. Initialize Enhanced Voice Pipeline (includes audio infrastructure)
             if not await self._initialize_voice_pipeline():
                 return False
 
@@ -206,7 +221,9 @@ class ProductionVoiceSystem:
 
             # Register system components for monitoring
             def audio_recovery():
-                orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+                orchestrator_audio = getattr(
+                    self.pipeline_orchestrator, "audio_infrastructure", None
+                )
                 if orchestrator_audio:
                     orchestrator_audio.stop_capture()
                     time.sleep(2)
@@ -265,16 +282,21 @@ class ProductionVoiceSystem:
 
             # Get status
             status = self.ai_engine.get_health_status()
-            model_name = status['config']['supervisor_model']
-            voice_logger.info(f"AI Engine initialized successfully with model: {model_name}")
+            model_name = status["config"]["supervisor_model"]
+            voice_logger.info(
+                f"AI Engine initialized successfully with model: {model_name}"
+            )
             voice_logger.info(f"AI Engine object: {self.ai_engine is not None}")
             return True
 
         except Exception as e:
             voice_logger.error(f"AI Engine initialization failed: {e}")
             import traceback
+
             traceback.print_exc()
-            voice_logger.warning("Voice system will attempt to create AI Engine on-demand")
+            voice_logger.warning(
+                "Voice system will attempt to create AI Engine on-demand"
+            )
             # Set ai_engine to None explicitly when it fails
             self.ai_engine = None
             return True  # Continue without AI Engine - will be created on first use
@@ -285,7 +307,9 @@ class ProductionVoiceSystem:
             voice_logger.info("Initializing voice pipeline orchestrator...")
 
             # Create enhanced pipeline orchestrator
-            voice_logger.info(f"Passing AI Engine to orchestrator: {self.ai_engine is not None}")
+            voice_logger.info(
+                f"Passing AI Engine to orchestrator: {self.ai_engine is not None}"
+            )
             self.pipeline_orchestrator = create_enhanced_voice_orchestrator(
                 ai_engine=self.ai_engine,
             )
@@ -307,20 +331,31 @@ class ProductionVoiceSystem:
         try:
             dashboard_logger.info("Initializing professional dashboard (final step)...")
 
-            # Ensure pipeline is fully initialized before starting dashboard  
-            if not self.pipeline_orchestrator or not self.pipeline_orchestrator.is_initialized:
-                dashboard_logger.error("Cannot initialize dashboard - pipeline not ready")
+            # Ensure pipeline is fully initialized before starting dashboard
+            if (
+                not self.pipeline_orchestrator
+                or not self.pipeline_orchestrator.is_initialized
+            ):
+                dashboard_logger.error(
+                    "Cannot initialize dashboard - pipeline not ready"
+                )
                 return False
 
             # Get audio infrastructure from enhanced orchestrator
-            orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
-            
+            orchestrator_audio = getattr(
+                self.pipeline_orchestrator, "audio_infrastructure", None
+            )
+
             if not orchestrator_audio:
-                dashboard_logger.error("Audio infrastructure not available from orchestrator - dashboard needs this")
+                dashboard_logger.error(
+                    "Audio infrastructure not available from orchestrator - dashboard needs this"
+                )
                 return False
-            
-            dashboard_logger.info("Pipeline and audio infrastructure confirmed ready for dashboard")
-            
+
+            dashboard_logger.info(
+                "Pipeline and audio infrastructure confirmed ready for dashboard"
+            )
+
             # Create dashboard
             self.voice_dashboard = create_voice_dashboard(
                 audio_infrastructure=orchestrator_audio,
@@ -369,7 +404,9 @@ class ProductionVoiceSystem:
                 return True
 
             # Start audio capture
-            orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+            orchestrator_audio = getattr(
+                self.pipeline_orchestrator, "audio_infrastructure", None
+            )
             if orchestrator_audio and not orchestrator_audio.start_capture():
                 self.system_logger.error("Failed to start audio capture")
                 return False
@@ -396,7 +433,9 @@ class ProductionVoiceSystem:
             self.system_logger.info("OCTAVIA Production System is now ONLINE")
             self.system_logger.info("=" * 60)
             self.system_logger.info("SYSTEM STATUS:")
-            orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+            orchestrator_audio = getattr(
+                self.pipeline_orchestrator, "audio_infrastructure", None
+            )
             if orchestrator_audio:
                 self.system_logger.info(
                     f"  Audio Device: {orchestrator_audio.selected_device.name}"
@@ -459,7 +498,9 @@ class ProductionVoiceSystem:
 
         try:
             # Check audio infrastructure
-            orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+            orchestrator_audio = getattr(
+                self.pipeline_orchestrator, "audio_infrastructure", None
+            )
             if orchestrator_audio:
                 audio_stats = orchestrator_audio.get_statistics()
                 health_status["audio_ok"] = audio_stats["state"] == "running"
@@ -510,7 +551,9 @@ class ProductionVoiceSystem:
             for issue in health_status["issues"]:
                 if "Audio" in issue:
                     self.system_logger.info("Attempting audio recovery...")
-                    orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+                    orchestrator_audio = getattr(
+                        self.pipeline_orchestrator, "audio_infrastructure", None
+                    )
                     if orchestrator_audio:
                         orchestrator_audio.stop_capture()
                         await asyncio.sleep(2)
@@ -543,7 +586,9 @@ class ProductionVoiceSystem:
         self.system_logger.info(f"System Restarts: {self.stats['system_restarts']}")
 
         # Component status
-        orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+        orchestrator_audio = getattr(
+            self.pipeline_orchestrator, "audio_infrastructure", None
+        )
         if orchestrator_audio:
             audio_stats = orchestrator_audio.get_statistics()
             self.system_logger.info(
@@ -587,7 +632,9 @@ class ProductionVoiceSystem:
                 await self.pipeline_orchestrator.stop_pipeline()
 
             # Stop audio
-            orchestrator_audio = getattr(self.pipeline_orchestrator, 'audio_infrastructure', None)
+            orchestrator_audio = getattr(
+                self.pipeline_orchestrator, "audio_infrastructure", None
+            )
             if orchestrator_audio:
                 orchestrator_audio.shutdown()
 

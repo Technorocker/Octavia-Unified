@@ -13,6 +13,13 @@ import json
 import re
 from difflib import SequenceMatcher
 
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # dotenv not available, use system environment variables
+
 try:
     from plexapi.server import PlexServer
 
@@ -293,15 +300,11 @@ class PlexMediaTool(BaseTool):
         if not PLEXAPI_AVAILABLE or not self.plex_url or not self.plex_token:
             return
 
-        # Skip connection when not home to speed up boot
-        if self.plex_url and (
-            "10.10.10.10" in self.plex_url or "192.168." in self.plex_url
-        ):
+        # For home network, attempt connection
+        if self.plex_url and "10.10.10.10" in self.plex_url:
             self.logger.info(
-                "Plex server appears to be on home network - skipping connection check when remote"
+                "Plex server detected on home network - attempting connection"
             )
-            self.plex = None
-            return
 
         try:
             self.plex = PlexServer(
@@ -676,7 +679,7 @@ PLEX MEDIA TOOL CONFIGURATION
    PLEX_TOKEN=your_plex_token_here
    
 4. Optional - Home Assistant Integration:
-   HOME_ASSISTANT_URL=http://your-ha-server:8123
+   HOME_ASSISTANT_URL=https://10.10.30.10:8123
    HOME_ASSISTANT_TOKEN=your_ha_long_lived_token
 
 5. Device Configuration:

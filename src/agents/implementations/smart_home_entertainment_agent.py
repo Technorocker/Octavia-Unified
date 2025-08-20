@@ -15,6 +15,13 @@ from dataclasses import dataclass
 import aiohttp
 from difflib import SequenceMatcher
 
+# Load environment variables from .env file
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass  # dotenv not available, use system environment variables
+
 try:
     from plexapi.server import PlexServer
     from plexapi.exceptions import PlexApiException
@@ -315,15 +322,16 @@ class SmartHomeEntertainmentAgent(BaseAgent):
         general_info_patterns = [
             r"where is \w+",
             r"what is \w+",
-            r"who is \w+", 
+            r"who is \w+",
             r"when is \w+",
             r"how to \w+",
             r"define \w+",
             r"explain \w+",
             r"tell me about \w+",
         ]
-        
+
         import re
+
         for pattern in general_info_patterns:
             if re.search(pattern, intent_lower):
                 self.logger.debug(f"Rejecting general info query: {intent}")
@@ -1229,7 +1237,7 @@ class SmartHomeEntertainmentAgent(BaseAgent):
     SMART HOME ENTERTAINMENT AGENT CONFIGURATION
 
     1. Home Assistant Setup:
-    HOME_ASSISTANT_URL=http://your-ha-server:8123
+    HOME_ASSISTANT_URL=https://your-ha-server:8123
     HOME_ASSISTANT_TOKEN=your_long_lived_access_token
 
     2. Plex Setup:

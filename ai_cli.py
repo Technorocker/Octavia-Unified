@@ -1,20 +1,35 @@
 import asyncio
 import cmd
-import json
 import time
 import logging
 import os
-import sys
+import aiohttp
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.tree import Tree
-from rich.text import Text
-from typing import Dict, Any, Optional
 
-from src.services.ai.ai_engine import create_ai_engine
+from plexapi.server import PlexServer
+from pymongo import MongoClient
+from langchain_core.messages import HumanMessage
+
+# Load environment variables from .env file with proper cache clearing
+try:
+    from dotenv import load_dotenv
+    
+    # Clear problematic cached environment variables
+    if 'HOME_ASSISTANT_URL' in os.environ and os.environ['HOME_ASSISTANT_URL'].startswith('http://'):
+        del os.environ['HOME_ASSISTANT_URL']
+    load_dotenv()
+
+except ImportError:
+    pass  # dotenv not available, use system environment variables
+
+from src.core.supervisor import AISupervisor
+from src.agents.registry.agent_registry import agent_registry
 
 
 class AISupervisorCLI(cmd.Cmd):
@@ -23,9 +38,9 @@ class AISupervisorCLI(cmd.Cmd):
     intro = "OCTAVIA AI Supervisor CLI - Type 'help' for commands\n"
     prompt = "(ai-supervisor) "
 
-    def __init__(self, ai_engine):
+    def __init__(self, supervisor):
         super().__init__()
-        self.ai_engine = ai_engine
+        self.supervisor = supervisor
         self.console = Console()
         self.last_response = None
         self.session_start = time.time()
@@ -58,27 +73,22 @@ class AISupervisorCLI(cmd.Cmd):
                 task = progress.add_task(f"Processing: '{arg}'", total=1)
                 try:
                     # Use longer timeout for CLI testing and add more detailed progress
-                    progress.update(task, description="Initializing AI system...")
+                    progress.update(
+                        task, description="Processing through supervisor..."
+                    )
 
-                    # Use AI Engine for enterprise-grade processing
-                    ai_response = await self.ai_engine.process_query(arg, timeout=15.0)
-
-                    # Convert AIResponse to CLI format
-                    from langchain_core.messages import AIMessage
-
-                    result = {
-                        "messages": [AIMessage(content=ai_response.content)],
-                        "sender": ai_response.source,
-                        "total_processing_time": ai_response.processing_time,
-                    }
+                    # Use supervisor for LangGraph agent routing with longer timeout for HA operations
+                    result = await self.supervisor.run(arg, timeout=30.0)
                     self.last_response = result
                     progress.update(task, advance=1, description="[green]Done![/green]")
 
                     # Handle response formatting
                     self.console.print("\n[bold]Results:[/bold]")
 
-                    # Extract message content safely
-                    if "messages" in result:
+                    # Extract response content
+                    if result and "response" in result:
+                        content = result["response"]
+                    elif result and "messages" in result:
                         last_msg = result["messages"][-1]
                         content = getattr(last_msg, "content", str(last_msg))
                     else:
@@ -93,9 +103,9 @@ class AISupervisorCLI(cmd.Cmd):
                     meta_table.add_column("Key")
                     meta_table.add_column("Value")
 
-                    if "sender" in result:
+                    if result and "sender" in result:
                         meta_table.add_row("Sender", result["sender"])
-                    if "total_processing_time" in result:
+                    if result and "total_processing_time" in result:
                         meta_table.add_row(
                             "Processing Time", f"{result['total_processing_time']:.2f}s"
                         )
@@ -125,34 +135,50 @@ class AISupervisorCLI(cmd.Cmd):
 
     def do_status(self, arg):
         """Display system status and health"""
-        health_status = self.ai_engine.get_health_status()
-        health = health_status["ready"]
-        stats = health_status.get("performance", {})
+        try:
+            health = self.supervisor.check_health()
+            stats = self.supervisor.get_performance_stats()
 
-        health_text = "HEALTHY" if health else "UNHEALTHY"
-        health_style = "green" if health else "red"
-        self.console.print(
-            Panel(health_text, title="System Health", border_style=health_style)
-        )
-
-        model_table = Table(title="Model Status")
-        model_table.add_column("Model Type")
-        model_table.add_column("Status")
-        for model_type in self.supervisor._model_cache:
-            model_table.add_row(model_type, "Connected")
-        self.console.print(model_table)
-
-        agent_table = Table(title="Agent Status")
-        agent_table.add_column("Agent")
-        agent_table.add_column("Load")
-        agent_table.add_column("Avg Time")
-        for agent_name, agent_data in stats.get("legacy_agents", {}).items():
-            agent_table.add_row(
-                agent_name,
-                f"{agent_data.get('current_load', 0) * 100:.1f}%",
-                f"{agent_data.get('performance', {}).get('average_response_time', 0):.2f}s",
+            health_text = "HEALTHY" if health else "UNHEALTHY"
+            health_style = "green" if health else "red"
+            self.console.print(
+                Panel(health_text, title="System Health", border_style=health_style)
             )
-        self.console.print(agent_table)
+
+            # Show model status
+            model_table = Table(title="Model Status")
+            model_table.add_column("Model Type")
+            model_table.add_column("Status")
+            if hasattr(self.supervisor, "_model_cache"):
+                for model_type in self.supervisor._model_cache:
+                    model_table.add_row(model_type, "Connected")
+            self.console.print(model_table)
+
+            # Show agent status
+            agent_table = Table(title="Agent Status")
+            agent_table.add_column("Agent")
+            agent_table.add_column("Load")
+            agent_table.add_column("Avg Time")
+
+            # Legacy agents
+            for agent_name, agent_data in stats.get("legacy_agents", {}).items():
+                agent_table.add_row(
+                    agent_name,
+                    f"{agent_data.get('current_load', 0) * 100:.1f}%",
+                    f"{agent_data.get('performance', {}).get('average_response_time', 0):.2f}s",
+                )
+
+            # New LangGraph agents
+            for agent_name, agent_data in stats.get("new_agents", {}).items():
+                agent_table.add_row(
+                    agent_name,
+                    "0.0%",  # LangGraph agents don't use load metric
+                    f"{agent_data.get('average_processing_time', 0):.2f}s",
+                )
+
+            self.console.print(agent_table)
+        except Exception as e:
+            self.console.print(f"[red]Status check failed: {e}[/red]")
 
     def do_agents(self, arg):
         """List all available agents and their capabilities"""
@@ -208,10 +234,14 @@ class AISupervisorCLI(cmd.Cmd):
     def do_config(self, arg):
         """Show current configuration"""
         config = {
-            "Supervisor Model": self.supervisor.supervisor_model,
-            "Worker Model": self.supervisor.worker_model,
-            "Max Workers": self.supervisor.max_workers,
-            "Routing Threshold": self.supervisor.routing_threshold,
+            "Supervisor Model": getattr(
+                self.supervisor, "supervisor_model", "qwq:32b-preview-q2_K"
+            ),
+            "Worker Model": getattr(
+                self.supervisor, "worker_model", "mattw/spicyboros-7b:q3_K_M"
+            ),
+            "Max Workers": getattr(self.supervisor, "max_workers", 4),
+            "Routing Threshold": getattr(self.supervisor, "routing_threshold", 0.7),
         }
 
         table = Table(title="Configuration")
@@ -296,7 +326,7 @@ class AISupervisorCLI(cmd.Cmd):
                         else str(getattr(tool, "category", "Unknown"))
                     ),
                     str(getattr(tool, "priority", "Unknown")),
-                    "✓" if getattr(tool, "enabled", False) else "✗",
+                    "ENABLED" if getattr(tool, "enabled", False) else "DISABLED",
                     str(health.get("usage_count", 0)),
                     f"{health.get('error_rate', 0):.1%}",
                 )
@@ -317,22 +347,27 @@ class AISupervisorCLI(cmd.Cmd):
             table.add_column("Last Execution")
 
             for name, agent in agents.items():
-                metrics = agent.get_metrics()
-                last_exec = metrics.get("last_execution")
-                last_exec_str = (
-                    time.strftime("%H:%M:%S", time.localtime(last_exec))
-                    if last_exec
-                    else "Never"
-                )
+                try:
+                    metrics = (
+                        agent.get_metrics() if hasattr(agent, "get_metrics") else {}
+                    )
+                    last_exec = metrics.get("last_execution")
+                    last_exec_str = (
+                        time.strftime("%H:%M:%S", time.localtime(last_exec))
+                        if last_exec
+                        else "Never"
+                    )
 
-                table.add_row(
-                    name,
-                    metrics.get("version", "Unknown"),
-                    str(metrics.get("executions", 0)),
-                    f"{metrics.get('success_rate_percent', 0):.1f}%",
-                    f"{metrics.get('average_execution_time', 0):.2f}s",
-                    last_exec_str,
-                )
+                    table.add_row(
+                        name,
+                        getattr(agent, "version", "Unknown"),
+                        str(metrics.get("executions", 0)),
+                        f"{metrics.get('success_rate_percent', 0):.1f}%",
+                        f"{metrics.get('average_execution_time', 0):.2f}s",
+                        last_exec_str,
+                    )
+                except Exception as e:
+                    table.add_row(name, "Error", str(e), "0%", "0s", "Never")
             self.console.print(table)
         else:
             self.console.print("[yellow]Agent registry not available[/yellow]")
@@ -377,10 +412,10 @@ class AISupervisorCLI(cmd.Cmd):
             if value:
                 # Show first 10 chars for security
                 preview = value[:10] + "..." if len(value) > 10 else value
-                status = "✓ Set"
+                status = "Set"
             else:
                 preview = "Not set"
-                status = "✗ Missing"
+                status = "Missing"
 
             table.add_row(var, status, preview)
 
@@ -445,7 +480,7 @@ class AISupervisorCLI(cmd.Cmd):
                 f"Total Models: {status['total_models']}\n"
                 f"Tesla P40: {len(status['tesla_p40_models'])} supervisor models\n"
                 f"RTX 3060: {len(status['rtx_3060_models'])} worker models\n"
-                f"System Ready: {'  Yes' if status['system_ready'] else '❌ No'}",
+                f"System Ready: {'Yes' if status['system_ready'] else 'No'}",
                 title="GPU Model Allocation",
                 border_style="cyan",
             )
@@ -468,14 +503,13 @@ class AISupervisorCLI(cmd.Cmd):
                     client = self.supervisor._get_model("supervisor", "supervisor")
                     models = client.list()
                     self.console.print(
-                        f"[green]✓ Ollama: Connected, {len(models.get('models', []))} models available[/green]"
+                        f"[green]SUCCESS: Ollama Connected, {len(models.get('models', []))} models available[/green]"
                     )
                 except Exception as e:
-                    self.console.print(f"[red]✗ Ollama: {str(e)}[/red]")
+                    self.console.print(f"[red]ERROR: Ollama: {str(e)}[/red]"
 
             if service_name == "ha" or arg == "all":
                 try:
-                    import aiohttp
 
                     ha_url = os.environ.get("HOME_ASSISTANT_URL")
                     ha_token = os.environ.get("HOME_ASSISTANT_TOKEN")
@@ -487,40 +521,37 @@ class AISupervisorCLI(cmd.Cmd):
                             ) as resp:
                                 if resp.status == 200:
                                     self.console.print(
-                                        f"[green]✓ Home Assistant: Connected to {ha_url}[/green]"
+                                        f"[green]SUCCESS: Home Assistant Connected to {ha_url}[/green]"
                                     )
                                 else:
                                     self.console.print(
-                                        f"[red]✗ Home Assistant: HTTP {resp.status}[/red]"
+                                        f"[red]ERROR: Home Assistant HTTP {resp.status}[/red]"
                                     )
                     else:
                         self.console.print(
-                            "[yellow]⚠ Home Assistant: Not configured[/yellow]"
+                            "[yellow]WARNING: Home Assistant Not configured[/yellow]"
                         )
                 except Exception as e:
-                    self.console.print(f"[red]✗ Home Assistant: {str(e)}[/red]")
+                    self.console.print(f"[red]ERROR: Home Assistant {str(e)}[/red]")
 
             if service_name == "plex" or arg == "all":
                 try:
                     plex_url = os.environ.get("PLEX_SERVER_URL")
                     plex_token = os.environ.get("PLEX_TOKEN")
                     if plex_url and plex_token:
-                        from plexapi.server import PlexServer
 
                         server = PlexServer(plex_url, plex_token, timeout=5)
                         sections = server.library.sections()
                         self.console.print(
-                            f"[green]✓ Plex: Connected, {len(sections)} libraries[/green]"
+                            f"[green]SUCCESS: Plex Connected, {len(sections)} libraries[/green]"
                         )
                     else:
-                        self.console.print("[yellow]⚠ Plex: Not configured[/yellow]")
+                        self.console.print("[yellow]WARNING: Plex Not configured[/yellow]")
                 except Exception as e:
-                    self.console.print(f"[red]✗ Plex: {str(e)}[/red]")
+                    self.console.print(f"[red]ERROR: Plex {str(e)}[/red]")
 
             if service_name == "qdrant" or arg == "all":
                 try:
-                    import aiohttp
-
                     qdrant_url = os.environ.get("QDRANT_URL", "http://10.10.10.10:6333")
                     async with aiohttp.ClientSession() as session:
                         async with session.get(
@@ -529,19 +560,17 @@ class AISupervisorCLI(cmd.Cmd):
                             if resp.status == 200:
                                 data = await resp.json()
                                 self.console.print(
-                                    f"[green]✓ Qdrant: Connected to {qdrant_url}[/green]"
+                                    f"[green]SUCCESS: Qdrant Connected to {qdrant_url}[/green]"
                                 )
                             else:
                                 self.console.print(
-                                    f"[red]✗ Qdrant: HTTP {resp.status}[/red]"
+                                    f"[red]ERROR: Qdrant HTTP {resp.status}[/red]"
                                 )
                 except Exception as e:
-                    self.console.print(f"[red]✗ Qdrant: {str(e)}[/red]")
+                    self.console.print(f"[red]ERROR: Qdrant {str(e)}[/red]")
 
             if service_name == "mongo" or arg == "all":
                 try:
-                    from pymongo import MongoClient
-
                     mongo_uri = os.environ.get(
                         "MONGODB_URI",
                         "mongodb://technorocker:mongodb1@10.10.10.10:27017/",
@@ -551,10 +580,10 @@ class AISupervisorCLI(cmd.Cmd):
                     client.server_info()
                     dbs = client.list_database_names()
                     self.console.print(
-                        f"[green]✓ MongoDB: Connected, {len(dbs)} databases[/green]"
+                        f"[green]SUCCESS: MongoDB Connected, {len(dbs)} databases[/green]"
                     )
                 except Exception as e:
-                    self.console.print(f"[red]✗ MongoDB: {str(e)}[/red]")
+                    self.console.print(f"[red]ERROR: MongoDB {str(e)}[/red]")
 
         # Run connectivity tests
         try:
@@ -578,9 +607,6 @@ class AISupervisorCLI(cmd.Cmd):
         async def test_basic_ai():
             try:
                 self.console.print(f"[yellow]Testing basic AI response: {arg}[/yellow]")
-
-                # Test the most basic supervisor response
-                from langchain_core.messages import HumanMessage
 
                 # Create simple test state
                 test_state = {
@@ -613,7 +639,6 @@ class AISupervisorCLI(cmd.Cmd):
 
             except Exception as e:
                 self.console.print(f"[red]Test failed: {str(e)}[/red]")
-                import traceback
 
                 self.console.print(traceback.format_exc())
 
@@ -693,9 +718,7 @@ class AISupervisorCLI(cmd.Cmd):
 
                 start_time = time.time()
                 try:
-                    result = await self.supervisor.voice_optimized_run(
-                        query, timeout=30.0
-                    )
+                    result = await self.supervisor.run(query, timeout=30.0)
                     execution_time = time.time() - start_time
                     success = not result.get("timeout", False)
                     results.append(
@@ -728,7 +751,7 @@ class AISupervisorCLI(cmd.Cmd):
             success_count = 0
 
             for result in results:
-                status = "✓" if result["success"] else "✗"
+                status = "SUCCESS" if result["success"] else "FAILED"
                 status_style = "green" if result["success"] else "red"
 
                 table.add_row(
@@ -795,25 +818,26 @@ class AISupervisorCLI(cmd.Cmd):
         pass
 
 
-async def initialize_ai_engine(console):
-    """Initialize the AI Engine with enterprise architecture"""
+async def initialize_supervisor(console):
+    """Initialize the OCTAVIA Supervisor with LangGraph architecture"""
     try:
-        console.print("Initializing OCTAVIA AI Engine...")
+        console.print("Initializing OCTAVIA Supervisor...")
 
-        # Create AI Engine using factory function
-        ai_engine = await create_ai_engine()
+        # Create supervisor
+        supervisor = AISupervisor()
 
-        # Get status
-        status = ai_engine.get_health_status()
+        # Initialize agent registry
+        console.print("Loading agents...")
+        await agent_registry.initialize()
+
         console.print(
-            f"[green]SUCCESS: AI Engine ready with {status['config']['supervisor_model']}[/green]"
+            f"[green]SUCCESS: Supervisor ready with {len(agent_registry.agents)} agents[/green]"
         )
-
-        console.print("[green]READY: Enterprise AI system ready for operation[/green]")
-        return ai_engine
+        console.print("[green]READY: LangGraph system ready for operation[/green]")
+        return supervisor
 
     except Exception as e:
-        console.print(f"[red]ERROR: Error initializing AI Engine: {str(e)}[/red]")
+        console.print(f"[red]ERROR: Error initializing Supervisor: {str(e)}[/red]")
         raise
 
 
@@ -824,10 +848,10 @@ def main():
     try:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        ai_engine = loop.run_until_complete(initialize_ai_engine(console))
+        supervisor = loop.run_until_complete(initialize_supervisor(console))
 
         console.print("[green]System ready[/green]")
-        AISupervisorCLI(ai_engine).cmdloop()
+        AISupervisorCLI(supervisor).cmdloop()
 
     except Exception as e:
         console.print(f"[red]Fatal error: {str(e)}[/red]")

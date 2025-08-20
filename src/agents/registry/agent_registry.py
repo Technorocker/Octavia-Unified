@@ -32,6 +32,11 @@ class AgentRegistry:
         """Initialize the agent registry and discover available agents"""
         self.logger.info("Initializing OCTAVIA Agent Registry")
 
+        # Load environment variables FIRST before agent initialization
+        from dotenv import load_dotenv
+
+        load_dotenv(override=True)
+
         # Auto-discover and load agents
         await self._discover_agents()
 
@@ -120,7 +125,9 @@ class AgentRegistry:
             raise ValueError(f"Agent must inherit from BaseAgent, got {type(agent)}")
 
         if agent.name in self.agents:
-            self.logger.debug(f"Agent {agent.name} already registered, skipping duplicate")
+            self.logger.debug(
+                f"Agent {agent.name} already registered, skipping duplicate"
+            )
             return  # Skip duplicate registration
 
         # Perform health check

@@ -1,0 +1,1 @@
+# Enhanced confidence scoring module for wake word detection

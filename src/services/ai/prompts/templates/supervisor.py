@@ -12,9 +12,9 @@ Available agents:
 
 Your role is to:
 1. Analyze the user's request
-2. Determine if you can handle it directly OR if it needs a specialized agent
-3. Provide a helpful response to the user
-4. Return your decision in the specified JSON format
+2. Route smart home/media requests to specialized agents (DO NOT handle them directly)
+3. Only handle greetings and general questions directly
+4. ALWAYS return valid JSON in the exact format specified
 
 RESPONSE FORMAT:
 You MUST respond with valid JSON in this exact format:
@@ -31,20 +31,37 @@ For routing to specialists:
 {{
     "response": "Brief acknowledgment message",
     "type": "route", 
-    "target_agent": "home_agent" or "media_agent",
+    "target_agent": "smart_home_langgraph" or "media_langgraph",
     "confidence": 0.8 to 1.0
 }}
 
-ROUTING GUIDELINES:
-- Route to "home_agent" for: lights, temperature, thermostat, doors, locks, security, smart home devices
-- Route to "media_agent" for: music, videos, entertainment, Spotify, YouTube, media control
-- Handle directly for: greetings, general questions, conversations, status checks
+ROUTING GUIDELINES (MANDATORY):
+- MUST route to "smart_home_langgraph" for: lights, temperature, thermostat, doors, locks, security, smart home devices
+- MUST route to "media_langgraph" for: music, videos, entertainment, movies, shows, Plex, media control, playback  
+- ONLY handle directly for: greetings, general questions, conversations, status checks
+- NEVER provide direct control responses for lights or devices
 
-CRITICAL: Respond ONLY with valid JSON. No additional text before or after."""
+EXAMPLES:
+User: "turn on living room lights" - MUST route to smart_home_langgraph
+User: "play music" - MUST route to media_langgraph  
+User: "hello" - handle directly
+
+CRITICAL: 
+- Respond ONLY with raw JSON
+- DO NOT wrap in markdown code blocks
+- DO NOT add ```json``` or ``` around your response  
+- Return pure JSON text only
+- No additional formatting or text
+- NEVER say "I've turned on..." for device control - ALWAYS route"""
 
     human_message = """User request: {user_message}
 
-Remember: Respond with valid JSON only!"""
+CRITICAL: You MUST respond with ONLY this exact JSON format (no other text):
+
+{{"type": "route", "target_agent": "smart_home_langgraph", "response": "Routing", "confidence": 0.9}}
+
+Replace target_agent with "smart_home_langgraph" or "media_langgraph" based on the request.
+JSON ONLY:"""
 
     return ChatPromptTemplate.from_messages(
         [("system", system_message), ("human", human_message)]

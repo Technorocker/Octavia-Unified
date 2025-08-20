@@ -11,7 +11,7 @@ Focus: Get voice commands to AI quickly and reliably
 import json
 import queue
 import sounddevice as sd
-from vosk import Model, KaldiRecognizer
+from vosk import KaldiRecognizer
 import threading
 import time
 import os
@@ -19,7 +19,7 @@ import sys
 import wave
 import numpy as np
 import io
-from typing import Optional, Callable
+from typing import Optional
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from src.services.voice.stt_integration import SimpleSTTIntegration
 from src.services.voice.tts_integration import SimpleStyleTTS2Integration
 from src.services.voice.wakeword_integration import SimpleWakeWordIntegration
+from src.core.config_utils import get_confidence_threshold
 
 
 class SimpleVoiceSystem:
@@ -82,20 +83,20 @@ class SimpleVoiceSystem:
         """Initialize enhanced wake word detection engine"""
         try:
             print("Initializing enhanced wake word engine...")
-            
+
             def on_wake_word_detected(word: str):
                 print(f"Enhanced wake word detected: {word}")
-            
+
             self.wake_word_engine = SimpleWakeWordIntegration(
                 wake_words=self.wake_words,
-                confidence_threshold=0.7,  # Slightly lower for better detection
-                on_wake_word_detected=on_wake_word_detected
+                confidence_threshold=get_confidence_threshold(),  # Use centralized config
+                on_wake_word_detected=on_wake_word_detected,
             )
-            
+
             # Don't start the wake word engine yet - we'll handle audio ourselves
             print("Enhanced wake word engine initialized")
             sys.stdout.flush()
-                
+
         except Exception as e:
             print(f"Wake word engine error: {e}")
             sys.exit(1)
@@ -104,20 +105,22 @@ class SimpleVoiceSystem:
         """Initialize enhanced STT engine optimized for voice commands"""
         try:
             print("Initializing enhanced STT engine for voice commands...")
-            
+
             self.stt_engine = SimpleSTTIntegration(
                 model_name="large-v3-turbo",  # Fast, accurate
                 cache_enabled=True,
-                vad_enabled=True
+                vad_enabled=True,
             )
-            
+
             if self.stt_engine.initialize():
                 print("Enhanced STT engine ready for voice commands")
 
                 # Initialize live transcription recognizer for debugging
                 # Use the wake word engine's model for consistency
-                if hasattr(self.wake_word_engine.engine, 'model'):
-                    self.live_stt_recognizer = KaldiRecognizer(self.wake_word_engine.engine.model, 16000)
+                if hasattr(self.wake_word_engine.engine, "model"):
+                    self.live_stt_recognizer = KaldiRecognizer(
+                        self.wake_word_engine.engine.model, 16000
+                    )
                     print("Live transcription enabled")
             else:
                 print("STT engine failed to initialize")
@@ -132,8 +135,7 @@ class SimpleVoiceSystem:
             print("Initializing TTS engine...")
             speaker_file = "models/StyleTTS2/speakers/jarvis_speaker.wav"
             self.tts_engine = SimpleStyleTTS2Integration(
-                styletts2_path="models/styletts2",
-                speaker_file=speaker_file
+                styletts2_path="models/styletts2", speaker_file=speaker_file
             )
             if self.tts_engine.initialize():
                 print("TTS engine ready")
@@ -302,7 +304,9 @@ class SimpleVoiceSystem:
                 # Play the audio using sounddevice
                 try:
                     # Pause audio input and wake word detection during TTS
-                    print("Pausing microphone and wake word detection for TTS playback...")
+                    print(
+                        "Pausing microphone and wake word detection for TTS playback..."
+                    )
                     was_running = self.running
                     self.running = False  # Temporarily stop audio processing
                     self.wake_word_engine.pause_for_tts()  # Pause wake word detection
@@ -337,10 +341,14 @@ class SimpleVoiceSystem:
 
                     # Resume wake word detection after TTS
                     self.wake_word_engine.resume_after_tts()
-                    
+
                     # Reset live transcription recognizer if available
-                    if self.live_stt_recognizer and hasattr(self.wake_word_engine.engine, 'model'):
-                        self.live_stt_recognizer = KaldiRecognizer(self.wake_word_engine.engine.model, 16000)
+                    if self.live_stt_recognizer and hasattr(
+                        self.wake_word_engine.engine, "model"
+                    ):
+                        self.live_stt_recognizer = KaldiRecognizer(
+                            self.wake_word_engine.engine.model, 16000
+                        )
 
                     # Resume audio processing
                     self.running = was_running
@@ -375,25 +383,31 @@ class SimpleVoiceSystem:
 
                         # Process the audio with the enhanced engine's recognizer for text analysis
                         wake_word_detected = False
-                        
+
                         try:
                             # Get text from the enhanced engine's recognizer
-                            if hasattr(self.wake_word_engine.engine, 'recognizer'):
+                            if hasattr(self.wake_word_engine.engine, "recognizer"):
                                 recognizer = self.wake_word_engine.engine.recognizer
-                                
+
                                 if recognizer.AcceptWaveform(audio_data):
                                     result = json.loads(recognizer.Result())
                                     text = result.get("text", "").strip()
                                     confidence = result.get("confidence", 0.0)
-                                    
+
                                     if text and self._check_wake_word(text, confidence):
                                         wake_word_detected = True
                                 else:
                                     # Check partials for faster detection
-                                    partial_result = json.loads(recognizer.PartialResult())
-                                    partial_text = partial_result.get("partial", "").strip()
-                                    
-                                    if partial_text and self._check_wake_word(partial_text, 0.0):
+                                    partial_result = json.loads(
+                                        recognizer.PartialResult()
+                                    )
+                                    partial_text = partial_result.get(
+                                        "partial", ""
+                                    ).strip()
+
+                                    if partial_text and self._check_wake_word(
+                                        partial_text, 0.0
+                                    ):
                                         wake_word_detected = True
                         except Exception as wake_error:
                             print(f"Wake word processing error: {wake_error}")
@@ -449,10 +463,11 @@ class SimpleVoiceSystem:
                 except Exception as e:
                     print(f"Audio processing error: {e}")
                     self.state = "LISTENING"
-        
+
         except Exception as e:
             print(f"CRITICAL: Audio processing loop crashed: {e}")
             import traceback
+
             traceback.print_exc()
             self.running = False
 
@@ -491,7 +506,7 @@ class SimpleVoiceSystem:
             print("Voice system ready. Say 'octavia' to begin.")
             print("Noise adaptation will complete after ~100 audio samples...")
             sys.stdout.flush()
-            
+
             # Give the processing thread a moment to start
             time.sleep(0.1)
             if not self.processing_thread.is_alive():
@@ -512,25 +527,25 @@ class SimpleVoiceSystem:
         # Stop wake word engine
         if self.wake_word_engine:
             self.wake_word_engine.stop()
-        
+
         # Stop STT engine
         if self.stt_engine:
             self.stt_engine.shutdown()
-        
+
         print("Voice system stopped")
-    
+
     def get_wake_word_statistics(self) -> dict:
         """Get comprehensive wake word detection statistics"""
         if self.wake_word_engine:
             return self.wake_word_engine.get_statistics()
         return {"status": "not_available"}
-    
+
     def get_stt_statistics(self) -> dict:
         """Get comprehensive STT statistics"""
         if self.stt_engine:
             return self.stt_engine.get_statistics()
         return {"status": "not_available"}
-    
+
     def get_comprehensive_statistics(self) -> dict:
         """Get statistics from all voice system components"""
         return {
@@ -540,8 +555,8 @@ class SimpleVoiceSystem:
                 "state": self.state,
                 "running": self.running,
                 "last_detection": self.last_detection,
-                "last_tts_end": self.last_tts_end
-            }
+                "last_tts_end": self.last_tts_end,
+            },
         }
 
 

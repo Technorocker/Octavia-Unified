@@ -3,7 +3,6 @@ Comprehensive Model Preloader for OCTAVIA Production System
 Ensures all AI models are loaded into GPU memory for 24/7 operation
 """
 
-import asyncio
 import logging
 import time
 from typing import Dict, List, Optional
@@ -52,7 +51,7 @@ class ProductionModelPreloader:
             return True
 
         except Exception as e:
-            logger.error(f"❌ Production system initialization failed: {e}")
+            logger.error(f"ERROR: Production system initialization failed: {e}")
             import traceback
 
             logger.debug(f"Full traceback: {traceback.format_exc()}")
@@ -270,7 +269,7 @@ class ProductionModelPreloader:
                         self.preloaded_models["rtx_3060"].append(model)
                         logger.info(f"  RTX 3060: STT {model} ready")
                     except Exception as e:
-                        logger.warning(f"⚠️ RTX 3060: STT {model} failed: {e}")
+                        logger.warning(f"WARNING: RTX 3060: STT {model} failed: {e}")
 
             # Load TTS models
             for model in tts_models:
@@ -283,7 +282,7 @@ class ProductionModelPreloader:
                         self.preloaded_models["rtx_3060"].append(model)
                         logger.info(f"  RTX 3060: TTS {model} ready")
                     except Exception as e:
-                        logger.warning(f"⚠️ RTX 3060: TTS {model} failed: {e}")
+                        logger.warning(f"WARNING: RTX 3060: TTS {model} failed: {e}")
 
             logger.info("  Voice system models preloaded")
 
